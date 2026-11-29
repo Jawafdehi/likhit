@@ -26,6 +26,11 @@ This file starts at 0.1.8. For earlier releases, see the
   more copies of a value than the document prints no longer holds the document when one
   copy was placed exactly and no read of any page shows any other part of it (never in a
   document with a legacy-font page). Journalled as `transcript_surplus`.
+- **The post-save OCR residue loop also burns exact reads of transcript values** (JAW-167),
+  not only rule hits: with an unanchored transcript a further print of a value already
+  placed elsewhere got no box when the first read garbled it, and the re-read of the
+  written file then read it (an AG charge sheet refused by the caller's own re-read). Still
+  readable after the rounds, it refuses the document as a rule hit does.
 
 - **`redact_pdf(..., unplaced_fallback="line"|"page")` / `likhit-redact pdf
   --unplaced-fallback`** (JAW-167; needs `ocr=True`, default off). Instead of holding a

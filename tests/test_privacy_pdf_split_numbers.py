@@ -32,6 +32,7 @@ from tests.test_privacy_pdf_ocr import (
     PLAIN_LINE,
     _black_share,
     _pages,
+    _read_what_is_visible,
     _scan_of,
     _vector_page_doc,
 )
@@ -288,3 +289,38 @@ def test_a_surplus_is_never_assumed_in_a_document_with_a_legacy_font_page(
 
     assert dry.transcript_surplus == []
     assert len(dry.unplaced) == 1
+
+
+def test_the_residue_pass_burns_a_further_print_of_a_value_placed_elsewhere(
+    tmp_path, stub_ocr
+):
+    # Page 1 prints the account under its label (placed exactly on its glyphs). Page 2 is
+    # a scan printing it again with no label (no rule finds it), which the first OCR read
+    # garbles: the value is already placed, so that print got no box. The re-read of the
+    # SAVED file reads it exactly -- and burns it.
+    labelled = f"बैंक खाता नं. {ACCOUNT} रहेको"
+    bare = f"कमल कमल {ACCOUNT} रहेको"
+    scan, scan_loc = _scan_of([bare, PLAIN_LINE])
+    doc = _pages(_vector_page_doc([labelled, PLAIN_LINE]), fitz.open("pdf", scan))
+    src = tmp_path / "two.pdf"
+    doc.save(src)
+    garbled = Locator(
+        scan_loc.text.replace(ACCOUNT, ACCOUNT[:4] + "९" + ACCOUNT[5:]),
+        scan_loc.rects,
+        ocr=True,
+    )
+
+    def read(page, calls):
+        return garbled if calls == 1 else _read_what_is_visible(page, scan_loc)
+
+    stub_ocr(read)
+    out = tmp_path / "out.pdf"
+
+    report = _redact(src, out, transcript=f"{labelled}\n")
+
+    assert report.unplaced == []
+    start = scan_loc.text.index(ACCOUNT)
+    box = fitz.Rect(scan_loc.rects[start])
+    for r in scan_loc.rects[start : start + len(ACCOUNT)]:
+        box |= r
+    assert _black_share(out, box, 1) > 0.9

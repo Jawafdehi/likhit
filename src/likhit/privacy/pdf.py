@@ -1395,10 +1395,27 @@ def _apply_unplaced_fallback(
     ]
 
 
+def _guided_residue(
+    loc: pdf_ocr.Locator, guided: list[tuple[str, str]]
+) -> list[tuple[int, int]]:
+    """Exact reads of the transcript's removed values on a re-read: spans of ``loc``."""
+
+    return [
+        span
+        for _kind, value in guided
+        for span in pdf_ocr.locate_value(loc, value, approximate=False)
+    ]
+
+
 def _residue_pass(
-    data: bytes, raster_pages: set[int], mode: RedactionMode, report: PdfRedactionReport
+    data: bytes,
+    raster_pages: set[int],
+    mode: RedactionMode,
+    report: PdfRedactionReport,
+    guided: list[tuple[str, str]] | None = None,
 ) -> bytes:
-    """Re-read every raster page of the WRITTEN bytes; burn whatever the rules still find.
+    """Re-read every raster page of the WRITTEN bytes; burn whatever the rules still find,
+    and every exact read of a value the transcript removes (``guided``, one per match key).
 
     🛑 **On the saved file, not the in-memory document.** Re-encoding a changed scan alters
     what OCR reads, and so does every box already drawn (segmentation changes around it).
@@ -1406,8 +1423,15 @@ def _residue_pass(
     first pass had missed (wallet and mobile numbers in transaction tables, IMEIs, e-mail
     IDs), all on pages with no transcript. Up to :data:`RESIDUE_ROUNDS` rounds; anything
     still found after that refuses the document.
+
+    The transcript's values too: with an unanchored transcript a value already placed
+    elsewhere is not looked for again, so a further print that the first OCR read garbled
+    got no box -- and the re-read of the saved file read it exactly (JAW-167: an AG charge
+    sheet whose rasterised page still showed four account numbers; the caller's own
+    re-read refused it).
     """
 
+    guided = guided or []
     pending = set(raster_pages)
     for round_number in range(1, RESIDUE_ROUNDS + 1):
         if not pending:
@@ -1420,6 +1444,8 @@ def _residue_pass(
                 boxes = _record_targets(
                     loc, page, mode, report, f"page_residue_{round_number}"
                 )
+                for start, end in _guided_residue(loc, guided):
+                    boxes += pdf_ocr.span_rects(loc, start, end)
                 if boxes:
                     _burn(page, boxes)
                     report.residue_boxes += len(boxes)
@@ -1433,10 +1459,11 @@ def _residue_pass(
     with fitz.open(stream=data, filetype="pdf") as doc:
         for number in sorted(pending):
             loc = pdf_ocr.ocr_char_locator(doc[number])
-            residue = _targets(loc.text, mode, Counter())
+            residue = len(_targets(loc.text, mode, Counter()))
+            residue += len(_guided_residue(loc, guided))
             if residue:
                 raise ValueError(
-                    f"verification failed: OCR still reads {len(residue)} value(s) on page "
+                    f"verification failed: OCR still reads {residue} value(s) on page "
                     f"{number + 1} after {RESIDUE_ROUNDS} residue rounds"
                 )
     return data
@@ -1748,7 +1775,9 @@ def redact_pdf(
         data = doc.tobytes(garbage=4, deflate=True, deflate_images=True)
 
     if raster_pages:
-        data = _residue_pass(data, raster_pages, mode, report)
+        data = _residue_pass(
+            data, raster_pages, mode, report, guidance.all_values(report.pages)
+        )
     _verify(data, mode, frozenset(vector_pages), frozenset(raster_pages))
 
     assert destination is not None
