@@ -165,6 +165,26 @@ def test_line_fallback_on_a_vector_page_drops_its_text_layer(tmp_path, stub_ocr)
     assert _black_share(out, _line_rect(glyphs, 0)) < 0.5
 
 
+def test_a_vector_page_is_read_by_ocr_when_its_glyph_map_misses_the_value(
+    tmp_path, stub_ocr
+):
+    # A broken ToUnicode map: the text layer has no digits there, the picture does.
+    doc = _vector_page_doc([PLAIN_LINE, "ALIA, कमल कमल बुझेको"])
+    src = tmp_path / "vector.pdf"
+    doc.save(src)
+    seen = _vector_page_doc([PLAIN_LINE, GARBLED_LINE])
+    text, rects = pdf_module.page_glyph_map(seen[0])
+    stub_ocr(Locator(text, rects, ocr=True))
+    out = tmp_path / "out.pdf"
+
+    report = _redact(src, out, transcript=TRANSCRIPT, unplaced_fallback="line")
+
+    assert report.unplaced == [] and len(report.fallback_lines) == 1
+    with fitz.open(out) as res:
+        assert pdf_module.page_glyph_map(res[0])[0].strip() == ""
+    assert _black_share(out, _line_rect(Locator(text, rects, ocr=True), 1)) > 0.9
+
+
 def test_line_fallback_alone_still_holds_a_value_no_line_matches(tmp_path, stub_ocr):
     data, loc = _scan_read_as([PLAIN_LINE, CIT_LINE], [PLAIN_LINE, PARTIAL_LINE])
     src = tmp_path / "scan.pdf"
@@ -256,7 +276,11 @@ def test_a_placed_print_does_not_name_the_page_of_a_missing_copy(tmp_path, stub_
     plain = _vector_page_doc([PLAIN_LINE])
     src = tmp_path / "two.pdf"
     _pages(fitz.open("pdf", scan), plain).save(src)
-    stub_ocr(loc)
+    vtext, vrects = pdf_module.page_glyph_map(plain[0])
+    vloc = Locator(vtext, vrects, ocr=True)
+    stub_ocr(
+        lambda page, _n: _read_what_is_visible(page, loc if page.number == 0 else vloc)
+    )
     twice = f"{CIT_LINE}\n{CIT_LINE}\n"
     dry = _redact(src, None, dry_run=True, transcript=twice, unplaced_fallback="page")
     assert dry.withheld_pages == []

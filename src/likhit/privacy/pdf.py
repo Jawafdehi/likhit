@@ -1131,7 +1131,8 @@ def _apply_unplaced_fallback(
     match placed, instead of holding the whole document.
 
     1. **Line.** Re-locate it fuzzily (:func:`pdf_ocr.relocate_value`) in OCR reads of
-       a raster page's ORIGINAL render (a vector page: in its glyph map) and black out the
+       a raster page's ORIGINAL render (a vector page: its glyph map, then -- for what
+       is still short -- an OCR read of its render) and black out the
        WHOLE line it sits on, full width. A vector page with such a line becomes a burned
        render of itself (text layer gone), like a flattened page. Each distinct line
        places one occurrence; every line found is blacked out.
@@ -1163,15 +1164,24 @@ def _apply_unplaced_fallback(
                     if len(found) < 2:
                         found.append(_second_read(original[n])())
                 else:
-                    # A vector page's own text is what it shows (its exact matches were
-                    # placed from it). Not OCR'd here: reading every text page of a long
-                    # court order with Tesseract cost more than the per-document time
-                    # limit on the live dry run, and a value no page shows any part of
-                    # keeps the document held anyway.
+                    # A vector page: its glyph map, which placed its exact matches.
                     text, rects = page_glyph_map(original[n])
                     found = [pdf_ocr.Locator(text, rects, ocr=False)]
                 reads[n] = found
             return reads[n]
+
+        pixels: dict[int, pdf_ocr.Locator] = {}
+
+        def pixel_reads(n: int) -> list[pdf_ocr.Locator]:
+            """An OCR read of a VECTOR page's render, only when its glyph map did not
+            do: a broken ToUnicode map shows digits its text layer garbles (measured on
+            the live dry run: converted court orders), but reading every text page of a
+            long order costs minutes, so it is the second resort."""
+            if n in raster_pages:
+                return []
+            if n not in pixels:
+                pixels[n] = pdf_ocr.ocr_char_locator(original[n])
+            return [pixels[n]]
 
         # (page, key) -> occurrences still short, and a sample (kind, value).
         short: Counter[tuple[int | None, str]] = Counter()
@@ -1229,29 +1239,35 @@ def _apply_unplaced_fallback(
             page_number, key = group
             kind, value = sample[group]
             found = 0
-            for n in pages if page_number is None else [page_number]:
-                mine: list[fitz.Rect] = []
-                for loc in locators(n):
-                    for s, e in pdf_ocr.relocate_value(
-                        loc, value, exclude=keys - {key}
-                    ):
-                        band, box = band_of(n, loc, s, e), print_box(loc, s, e)
-                        # A band clipped away (a glyph outside the page box) paints
-                        # nothing, so it neither burns nor credits.
-                        if band is None or band.is_empty or box is None:
-                            continue
-                        matched.add(group)
-                        # Every candidate line is blacked out. It CREDITS an occurrence
-                        # only as a print nothing counts yet: not the same print read
-                        # twice (unpadded boxes overlap), not a print placed exactly,
-                        # not one credited to another value.
-                        bands.setdefault(n, []).append(band)
-                        if found < short[group] and not any(
-                            box.intersects(other) for other in mine + owned_on(n)
+            candidates = pages if page_number is None else [page_number]
+            mine: dict[int, list[fitz.Rect]] = {}
+            # The page reads first; a vector page's pixels only for what is still short.
+            for read in (locators, pixel_reads):
+                for n in candidates:
+                    if read is pixel_reads and found >= short[group]:
+                        break
+                    for loc in read(n):
+                        for s, e in pdf_ocr.relocate_value(
+                            loc, value, exclude=keys - {key}
                         ):
-                            found += 1
-                            owned[n].append(box)
-                        mine.append(box)
+                            band, box = band_of(n, loc, s, e), print_box(loc, s, e)
+                            # A band clipped away (a glyph outside the page box) paints
+                            # nothing, so it neither burns nor credits.
+                            if band is None or band.is_empty or box is None:
+                                continue
+                            matched.add(group)
+                            # Every candidate line is blacked out. It CREDITS an
+                            # occurrence only as a print nothing counts yet: not the
+                            # same print read twice (unpadded boxes overlap), not a
+                            # print placed exactly, not one credited to another value.
+                            bands.setdefault(n, []).append(band)
+                            seen = mine.setdefault(n, [])
+                            if found < short[group] and not any(
+                                box.intersects(other) for other in seen + owned_on(n)
+                            ):
+                                found += 1
+                                owned[n].append(box)
+                            seen.append(box)
             report.fallback_lines += [
                 {
                     "page": None if page_number is None else page_number + 1,
@@ -1279,14 +1295,18 @@ def _apply_unplaced_fallback(
                     # 🛑 Only on evidence nothing counts yet: an exact print already
                     # placed (or a line already credited) is not where the MISSING copy
                     # is, and withholding its page would publish the copy that is.
-                    shown = {
-                        n
-                        for n in pages
-                        if any(
-                            pdf_ocr.partially_shows(unowned(n, loc), value)
-                            for loc in locators(n)
-                        )
-                    }
+                    shown = set()
+                    for read in (locators, pixel_reads):
+                        shown = {
+                            n
+                            for n in pages
+                            if any(
+                                pdf_ocr.partially_shows(unowned(n, loc), value)
+                                for loc in read(n)
+                            )
+                        }
+                        if shown:
+                            break
                 if shown:
                     withhold |= shown
                     withheld_for += occurrences
@@ -1473,7 +1493,7 @@ def redact_pdf(
     guided value no exact match placed, instead of holding the document:
 
     - ``"line"``: it is re-located FUZZILY in OCR reads of a raster page's original render (a
-      vector page: its glyph map)
+      vector page: its glyph map, then an OCR read of it for what is still short)
       (Devanagari/ASCII digits, any spacing and separators, digit look-alike letters,
       ``len // 4`` edits) and the WHOLE line it sits on is blacked out, full width; a
       vector page with such a line becomes a burned render (no text layer). What is

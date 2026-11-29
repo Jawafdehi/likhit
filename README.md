@@ -372,7 +372,8 @@ page gets a fresh content stream holding only its render, for the same reason.
 exact match places holds the document as above). With it:
 
 - `line`: the value is looked for again, **fuzzily**, in OCR reads of each raster page's original
-  render (a vector page: in its glyph map, which is what it shows): Devanagari or ASCII digits, any spacing and
+  render; a vector page in its glyph map first and, only for what is still short, in an OCR
+  read of its render (a broken ToUnicode map garbles digits the picture shows): Devanagari or ASCII digits, any spacing and
   separators between them, `o`/`O`/`l`/`I` read for 0/1, and up to `len // 4` digit edits
   (short values still need their label or ID column; an address within `len // 6` edits).
   A window whose digits are exactly ANOTHER removed value is that value's print and is
