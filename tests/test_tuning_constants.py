@@ -456,6 +456,20 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf_ocr.py",
+        "FALLBACK_PARTIAL_SHARE",
+    ): (
+        0.5,
+        "redact_pdf(unplaced_fallback='page'): share of a long unplaced value's digits a page's written number must share in a row for the page to be withheld. Half a 10-digit mobile is 5 consecutive digits: rare by chance on one page, and what an OCR read that garbled the other half still shows (JAW-167 control decision: withhold only pages with a partial match). Lower withholds more look-alike pages; higher holds more documents",
+    ),
+    (
+        "likhit/privacy/pdf_ocr.py",
+        "FALLBACK_PARTIAL_MIN_DIGITS",
+    ): (
+        4,
+        "floor on that run for values of 6-7 digits: three shared digits match ward numbers, ages and years on nearly every page (the same reason GUIDED_MIN_DIGITS is 3 and short values need a label)",
+    ),
+    (
+        "likhit/privacy/pdf_ocr.py",
         "REMOVED_VALUES_DIRECT_DIFF_CHARS",
     ): (
         2000,

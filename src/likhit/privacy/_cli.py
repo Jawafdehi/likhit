@@ -89,6 +89,16 @@ def build_redact_parser() -> argparse.ArgumentParser:
         "somewhere in the document (without), or the document is refused",
     )
     pdf.add_argument(
+        "--unplaced-fallback",
+        choices=["line", "page"],
+        default=None,
+        help="with --ocr: instead of refusing the document for a transcript value no "
+        "exact match placed, 'line' re-locates it fuzzily by OCR and blacks out its whole "
+        "line; 'page' also replaces the page of a value still not found by a 'page "
+        "withheld' placeholder (a value no page shows any part of still refuses). Off "
+        "by default",
+    )
+    pdf.add_argument(
         "--mode",
         type=RedactionMode,
         # `none` is excluded here, not forgotten: `redact_pdf` refuses it, because writing a
@@ -234,6 +244,7 @@ def _pdf(args: argparse.Namespace) -> int:
             ocr=args.ocr,
             transcript=transcript,
             trusted_unicode=args.trusted_unicode,
+            unplaced_fallback=args.unplaced_fallback,
         )
     except OSError as exc:
         # An unreadable --transcript (or input): named by path, never by content.

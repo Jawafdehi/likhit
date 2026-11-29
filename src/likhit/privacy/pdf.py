@@ -238,6 +238,16 @@ class PdfRedactionReport:
     #: ratio, so they would have been ``legacy`` without it.
     trusted_unicode: bool = False
     trusted_unicode_pages: list[int] = field(default_factory=list)
+    #: ``redact_pdf(unplaced_fallback=...)``: ``None`` (off), ``"line"`` or ``"page"``.
+    unplaced_fallback: str | None = None
+    #: Unplaced guided values the fallback re-located fuzzily and blacked out with their
+    #: whole line: page, kind and masked shape (never the value).
+    fallback_lines: list[dict] = field(default_factory=list)
+    #: 1-based pages the fallback replaced by a "page withheld" placeholder.
+    withheld_pages: list[int] = field(default_factory=list)
+    #: 1-based scan pages whose text layer survived stripping (text outside the page box,
+    #: in a form XObject, ...) and that were replaced by a burned render of themselves.
+    text_layer_rasterised_pages: list[int] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -257,6 +267,10 @@ class PdfRedactionReport:
             "residue_boxes": self.residue_boxes,
             "trusted_unicode": self.trusted_unicode,
             "trusted_unicode_pages": self.trusted_unicode_pages,
+            "unplaced_fallback": self.unplaced_fallback,
+            "fallback_lines": self.fallback_lines,
+            "withheld_pages": self.withheld_pages,
+            "text_layer_rasterised_pages": self.text_layer_rasterised_pages,
             "span_shapes": self.span_shapes,
             "no_matched_digits_recorded": True,
         }
@@ -758,9 +772,14 @@ class _Guidance:
     """
 
     def __init__(
-        self, transcript: Mapping[int, str] | str, mode: RedactionMode
+        self,
+        transcript: Mapping[int, str] | str,
+        mode: RedactionMode,
+        *,
+        keep_reads: bool = False,
     ) -> None:
         self.mode = mode
+        self.keep_reads = keep_reads
         self.document = isinstance(transcript, str)
         self.pages: Mapping[int, str] = (
             {} if isinstance(transcript, str) else transcript
@@ -771,12 +790,39 @@ class _Guidance:
             else []
         )
         self.found: dict[int, pdf_ocr.GuidedPlacement] = {}
+        #: Every unplaced occurrence: ``(0-based page or None, kind, value, may_fall_back)``
+        #: -- ``may_fall_back`` is False for a value whose page is BLANK (a transcript
+        #: that is not this PDF's). For ``redact_pdf(unplaced_fallback=...)`` only.
+        self.missing: list[tuple[int | None, str, str, bool]] = []
+        #: OCR reads of each page's ORIGINAL render taken on the way, reused by the
+        #: fallback instead of reading the page again. Kept only when a fallback is
+        #: selected (``keep_reads``): otherwise nothing reads them.
+        self.reads: dict[int, list[pdf_ocr.Locator]] = {}
+        self._page_values: dict[int, list[tuple[str, str]]] = {}
 
     def values_for(self, number: int) -> list[tuple[str, str]]:
         if self.document:
             return self.values
-        text = self.pages.get(number + 1)
-        return pdf_ocr.transcript_removed_values(text, self.mode) if text else []
+        if number not in self._page_values:
+            text = self.pages.get(number + 1)
+            self._page_values[number] = (
+                pdf_ocr.transcript_removed_values(text, self.mode) if text else []
+            )
+        return self._page_values[number]
+
+    def keep(self, number: int, loc: pdf_ocr.Locator) -> None:
+        if self.keep_reads:
+            self.reads.setdefault(number, []).append(loc)
+
+    def all_values(self, pages: int) -> list[tuple[str, str]]:
+        """Every guided value of the document, one ``(kind, value)`` per match key."""
+
+        found = (
+            self.values
+            if self.document
+            else [kv for n in range(pages) for kv in self.values_for(n)]
+        )
+        return list({pdf_ocr.match_key(v): (k, v) for k, v in found}.values())
 
     def locate(
         self, page: fitz.Page, locators: list[pdf_ocr.Locator], *, second_read: bool
@@ -802,14 +848,20 @@ class _Guidance:
             self.found[page.number] = placement
         else:
             _record_guided(placement, page, report)
+            self.missing += [
+                (page.number, kind, value, True) for kind, value in placement.missing
+            ]
 
     def blank(self, page: fitz.Page, report: PdfRedactionReport) -> None:
         # Page by page, a blank page cannot show its transcript's values, so the transcript
         # is not this PDF's: every one is unplaced. Document-level, they are elsewhere.
         if not self.document:
-            _record_guided(
-                pdf_ocr.unplaced_all(self.values_for(page.number)), page, report
-            )
+            placement = pdf_ocr.unplaced_all(self.values_for(page.number))
+            _record_guided(placement, page, report)
+            # Never fallen back on: a blank page showing values means a wrong transcript.
+            self.missing += [
+                (page.number, kind, value, False) for kind, value in placement.missing
+            ]
 
     def settle(
         self,
@@ -851,6 +903,8 @@ class _Guidance:
             # place_guided_values).
             with fitz.open(source) as original:
                 reads = {n: _second_read(original[n])() for n in sorted(raster_pages)}
+            for n, loc in reads.items():
+                self.keep(n, loc)
             boxes: dict[int, list[fitz.Rect]] = {n: [] for n in reads}
             for n, loc in reads.items():
                 again = needs.read(loc, needs.second_read_keys(pending), boxes[n])
@@ -874,6 +928,7 @@ class _Guidance:
             report.unplaced += [
                 {"page": None, "kind": kind, "shape": pdf_ocr._shape(value)}
             ] * (n_needed - used[key])
+            self.missing += [(None, kind, value, True)] * (n_needed - used[key])
 
 
 def _second_read(page: fitz.Page) -> Callable[[], pdf_ocr.Locator]:
@@ -921,8 +976,18 @@ def _redact_image_page(
     placement = guidance.locate(page, locators, second_read=True)
     boxes += placement.boxes
     guidance.record(page, placement, report)
+    guidance.keep(page.number, locators[0])
     _strip_text_layer(page)
-    _burn(page, boxes)
+    if page_glyph_map(page)[0].strip():
+        # 🛑 The strip deletes only glyphs inside the page box: one straddling its edge
+        # survives (as on flattened pages, measured on converted court orders), and
+        # `_verify` then refused the whole document ("redacted as an image but still
+        # carries a text layer"). The page is a picture anyway: replace it by a burned
+        # render of what a reader sees, with NO text layer at all.
+        _replace_with_image(page, _burned_render(page, boxes))
+        report.text_layer_rasterised_pages.append(page.number + 1)
+    else:
+        _burn(page, boxes)
     report.rects_applied += len(boxes)
     report.pages_changed += 1
 
@@ -941,10 +1006,25 @@ def _flatten_page(
     placement = guidance.locate(page, [loc], second_read=True)
     boxes += placement.boxes
     guidance.record(page, placement, report)
-    # Rendered UNROTATED and inserted upright, so /Rotate keeps doing the turning and the
-    # boxes (already in unrotated space) need no turning. The earlier way -- render the
-    # rotated view, insert it counter-rotated -- clipped 90/270 pages, and after
-    # rewrite_images striped the image of 180/270 pages (measured, PyMuPDF 1.26).
+    guidance.keep(page.number, loc)
+    # 🛑 Not a whole-page redaction annotation, as before: it leaves a glyph that only
+    # straddles the page edge (measured on converted court orders: one character
+    # touching the page box, not inside it), and `_verify` then refused the whole
+    # document as "redacted as an image but still carries a text layer".
+    _replace_with_image(page, _burned_render(page, boxes))
+    report.rects_applied += len(boxes)
+    report.pages_changed += 1
+
+
+def _burned_render(page: fitz.Page, boxes: list[fitz.Rect]) -> bytes:
+    """A gray :data:`FLATTEN_DPI` PNG of the page as a reader sees it, ``boxes`` black.
+
+    Rendered UNROTATED (to be inserted upright), so /Rotate keeps doing the turning and the
+    boxes (already in unrotated space) need no turning. The earlier way -- render the
+    rotated view, insert it counter-rotated -- clipped 90/270 pages, and after
+    rewrite_images striped the image of 180/270 pages (measured, PyMuPDF 1.26).
+    """
+
     rotation = page.rotation
     page.set_rotation(0)
     try:
@@ -958,17 +1038,318 @@ def _flatten_page(
         area = fitz.IRect((rect * to_render).round()) & render.irect
         if not area.is_empty:
             render.set_rect(area, (0,))
+    return render.tobytes("png")
+
+
+def _replace_with_image(page: fitz.Page, png: bytes) -> None:
+    """Make ``png`` the page's ONLY content: no text layer survives, wherever it was.
+
+    Not a whole-page redaction: that leaves glyphs outside the page box and inside form
+    XObjects it does not rewrite. The page gets a new, empty content stream (not the old
+    one emptied: a content stream can be shared with another page) and empty resources,
+    so nothing the old content drew -- or could draw -- is left on the page.
+    """
+
+    doc = page.parent
+    xref = doc.get_new_xref()
+    doc.update_object(xref, "<<>>")
+    doc.update_stream(xref, b" ")
+    doc.xref_set_key(page.xref, "Contents", f"{xref} 0 R")
+    doc.xref_set_key(page.xref, "Resources", "<<>>")
+    page.insert_image(_unrotated_rect(page), stream=png)
+
+
+#: Values of ``redact_pdf(unplaced_fallback=...)``.
+UNPLACED_FALLBACKS = ("line", "page")
+
+#: What a withheld page says, in Nepali and English.
+WITHHELD_PAGE_TEXT = (
+    "यो पृष्ठ रोकिएको छ: व्यक्तिगत विवरण",
+    "Page withheld: contains personal data",
+)
+
+
+def _line_band(page: fitz.Page, rects: list[fitz.Rect]) -> fitz.Rect:
+    """The full-width band (as the page is DISPLAYED) through the line ``rects`` sit on.
+
+    ``rects`` are in unrotated page space, like every locator box. A line runs across the
+    displayed page, so the band is built there -- full displayed width, the line's height
+    padded by a third -- and turned back: on a /Rotate 90 page it is a vertical strip in
+    unrotated space.
+    """
+
+    line = fitz.Rect(rects[0])
+    for rect in rects[1:]:
+        line |= rect
+    shown = line * page.rotation_matrix
+    pad = shown.height / 3
+    band = fitz.Rect(0, shown.y0 - pad, page.rect.width, shown.y1 + pad)
+    return (band * page.derotation_matrix).normalize() & _unrotated_rect(page)
+
+
+def _placeholder_png(width: float, height: float) -> bytes:
+    """A gray render of a page reading :data:`WITHHELD_PAGE_TEXT` (an image: no text layer)."""
+
+    with fitz.open() as scratch:
+        page = scratch.new_page(width=width, height=height)
+        box = fitz.Rect(36, height / 3, width - 36, height - 36)
+        html = "".join(
+            f'<p style="text-align:center;font-size:18px">{line}</p>'
+            for line in WITHHELD_PAGE_TEXT
+        )
+        page.insert_htmlbox(box, html)
+        page.draw_rect(fitz.Rect(18, 18, width - 18, height - 18), color=(0, 0, 0))
+        return page.get_pixmap(dpi=FLATTEN_DPI, colorspace=fitz.csGRAY).tobytes("png")
+
+
+def _withhold_page(page: fitz.Page) -> None:
+    """Replace the whole page -- content, annotations, form fields, links -- by the
+    placeholder."""
+
+    for annot in list(page.annots()):
+        page.delete_annot(annot)
+    for widget in list(page.widgets() or ()):
+        page.delete_widget(widget)
+    for link in page.get_links():
+        page.delete_link(link)
     whole = _unrotated_rect(page)
-    page.add_redact_annot(whole)
-    page.apply_redactions(
-        images=fitz.PDF_REDACT_IMAGE_REMOVE,
-        graphics=fitz.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED,
-        text=fitz.PDF_REDACT_TEXT_REMOVE,
-    )
-    page.clean_contents()
-    page.insert_image(whole, stream=render.tobytes("png"))
-    report.rects_applied += len(boxes)
-    report.pages_changed += 1
+    _replace_with_image(page, _placeholder_png(whole.width, whole.height))
+
+
+def _apply_unplaced_fallback(
+    doc: fitz.Document,
+    source: Path,
+    level: str,
+    guidance: _Guidance,
+    blank_pages: set[int],
+    vector_pages: set[int],
+    raster_pages: set[int],
+    changed_pages: set[int],
+    report: PdfRedactionReport,
+) -> None:
+    """``redact_pdf(unplaced_fallback=...)``: what to do with a guided value no exact
+    match placed, instead of holding the whole document.
+
+    1. **Line.** Re-locate it fuzzily (:func:`pdf_ocr.relocate_value`) in OCR reads of
+       a raster page's ORIGINAL render (a vector page: its glyph map, then -- for what
+       is still short -- an OCR read of its render) and black out the
+       WHOLE line it sits on, full width. A vector page with such a line becomes a burned
+       render of itself (text layer gone), like a flattened page. Each distinct line
+       places one occurrence; every line found is blacked out.
+    2. **Page** (``level == "page"`` only). A value still short is withheld with its page:
+       the page is replaced by a placeholder (:data:`WITHHELD_PAGE_TEXT`). A value whose
+       page is unknown (an unanchored transcript) withholds every page that
+       :func:`pdf_ocr.partially_shows` it; if NO page does, it stays unplaced and the
+       document stays held -- a known value is never published on a page nobody could
+       find. Nor is a document published whose every non-blank page would be withheld.
+
+    Never for a value of a BLANK page (a wrong transcript): that still holds. Whatever
+    this does, the residue pass and :func:`_verify` still gate the written file.
+    """
+
+    pending = [entry for entry in guidance.missing if entry[3]]
+    if not pending:
+        return
+    keep = [entry for entry in guidance.missing if not entry[3]]
+    pages = [n for n in range(doc.page_count) if n not in blank_pages]
+    values = guidance.all_values(doc.page_count)
+    keys = frozenset(pdf_ocr.match_key(v) for _k, v in values)
+    reads: dict[int, list[pdf_ocr.Locator]] = {}
+    with fitz.open(source) as original:
+
+        def locators(n: int) -> list[pdf_ocr.Locator]:
+            if n not in reads:
+                found = list(guidance.reads.get(n, ()))
+                if n in raster_pages:
+                    if len(found) < 2:
+                        found.append(_second_read(original[n])())
+                else:
+                    # A vector page: its glyph map, which placed its exact matches.
+                    text, rects = page_glyph_map(original[n])
+                    found = [pdf_ocr.Locator(text, rects, ocr=False)]
+                reads[n] = found
+            return reads[n]
+
+        pixels: dict[int, pdf_ocr.Locator] = {}
+
+        def pixel_reads(n: int) -> list[pdf_ocr.Locator]:
+            """An OCR read of a VECTOR page's render, only when its glyph map did not
+            do: a broken ToUnicode map shows digits its text layer garbles (measured on
+            the live dry run: converted court orders), but reading every text page of a
+            long order costs minutes, so it is the second resort."""
+            if n in raster_pages:
+                return []
+            if n not in pixels:
+                pixels[n] = pdf_ocr.ocr_char_locator(original[n])
+            return [pixels[n]]
+
+        # (page, key) -> occurrences still short, and a sample (kind, value).
+        short: Counter[tuple[int | None, str]] = Counter()
+        sample: dict[tuple[int | None, str], tuple[str, str]] = {}
+        for page_number, kind, value, _ok in pending:
+            group = (page_number, pdf_ocr.match_key(value))
+            short[group] += 1
+            sample.setdefault(group, (kind, value))
+
+        def print_box(loc: pdf_ocr.Locator, s: int, e: int) -> fitz.Rect | None:
+            rects = [r for r in loc.rects[s:e] if r is not None]
+            if not rects:
+                return None
+            box = fitz.Rect(rects[0])
+            for r in rects[1:]:
+                box |= r
+            return box
+
+        def band_of(n: int, loc: pdf_ocr.Locator, s: int, e: int) -> fitz.Rect | None:
+            a, b = pdf_ocr.line_span(loc, s, e)
+            rects = [r for r in loc.rects[a:b] if r is not None]
+            return _line_band(doc[n], rects) if rects else None
+
+        bands: dict[int, list[fitz.Rect]] = {}
+        # Per page, the prints (unpadded boxes) that already count for SOME value: every
+        # exact print of any guided value (placement credited it), then each print the
+        # fallback credits. One print never credits two occurrences -- not `…02`, one
+        # edit from both `…01` and `…03`, nor an exact `…03` read by OCR as `…02`.
+        owned: dict[int, list[fitz.Rect]] = {}
+
+        def owned_on(n: int) -> list[fitz.Rect]:
+            if n not in owned:
+                owned[n] = [
+                    box
+                    for loc in locators(n)
+                    for _kind, other in values
+                    for s, e in pdf_ocr.locate_value(loc, other, approximate=False)
+                    if (box := print_box(loc, s, e)) is not None
+                ]
+            return owned[n]
+
+        def unowned(n: int, loc: pdf_ocr.Locator) -> pdf_ocr.Locator:
+            """``loc`` with every character of an owned print masked out."""
+            taken = owned_on(n)
+            text = "".join(
+                "\u2588"
+                if r is not None and any(r.intersects(box) for box in taken)
+                else ch
+                for ch, r in zip(loc.text, loc.rects)
+            )
+            return pdf_ocr.Locator(text, loc.rects, loc.ocr)
+
+        matched: set[tuple[int | None, str]] = set()
+        for group in list(short):
+            page_number, key = group
+            kind, value = sample[group]
+            found = 0
+            candidates = pages if page_number is None else [page_number]
+            mine: dict[int, list[fitz.Rect]] = {}
+            # The page reads first; a vector page's pixels only for what is still short.
+            for read in (locators, pixel_reads):
+                for n in candidates:
+                    if read is pixel_reads and found >= short[group]:
+                        break
+                    for loc in read(n):
+                        for s, e in pdf_ocr.relocate_value(
+                            loc, value, exclude=keys - {key}
+                        ):
+                            band, box = band_of(n, loc, s, e), print_box(loc, s, e)
+                            # A band clipped away (a glyph outside the page box) paints
+                            # nothing, so it neither burns nor credits.
+                            if band is None or band.is_empty or box is None:
+                                continue
+                            matched.add(group)
+                            # Every candidate line is blacked out. It CREDITS an
+                            # occurrence only as a print nothing counts yet: not the
+                            # same print read twice (unpadded boxes overlap), not a
+                            # print placed exactly, not one credited to another value.
+                            bands.setdefault(n, []).append(band)
+                            seen = mine.setdefault(n, [])
+                            if found < short[group] and not any(
+                                box.intersects(other) for other in seen + owned_on(n)
+                            ):
+                                found += 1
+                                owned[n].append(box)
+                            seen.append(box)
+            report.fallback_lines += [
+                {
+                    "page": None if page_number is None else page_number + 1,
+                    "kind": kind,
+                    "shape": pdf_ocr._shape(value),
+                }
+            ] * found
+            short[group] -= found
+
+        withhold: set[int] = set()
+        # (page, kind, value, why it still holds)
+        left: list[tuple[int | None, str, str, str]] = []
+        withheld_for: list[tuple[int | None, str, str]] = []
+        for group, count in short.items():
+            if count <= 0:
+                continue
+            page_number, _key = group
+            kind, value = sample[group]
+            occurrences = [(page_number, kind, value)] * count
+            why = "no creditable line match" if group in matched else "no line matches"
+            if level == "page":
+                if page_number is not None:
+                    shown = {page_number}
+                else:
+                    # 🛑 Only on evidence nothing counts yet: an exact print already
+                    # placed (or a line already credited) is not where the MISSING copy
+                    # is, and withholding its page would publish the copy that is.
+                    # Every read of every page, the vector pages' pixels included:
+                    # stopping at the first source that names a page would clear the
+                    # copies only another source shows (a broken ToUnicode map).
+                    shown = {
+                        n
+                        for n in pages
+                        if any(
+                            pdf_ocr.partially_shows(unowned(n, loc), value)
+                            for loc in (*locators(n), *pixel_reads(n))
+                        )
+                    }
+                if shown:
+                    withhold |= shown
+                    withheld_for += occurrences
+                    continue
+                why = "no page shows part of it"
+            left += [(*o, why) for o in occurrences]
+        if withhold and not set(pages) - withhold:
+            # Every page withheld is no document: hold it instead.
+            left += [(*o, "every page would be withheld") for o in withheld_for]
+            withhold = set()
+
+    for n, page_bands in sorted(bands.items()):
+        if n in withhold:
+            continue
+        page = doc[n]
+        if n in raster_pages:
+            _burn(page, page_bands)
+        else:
+            _replace_with_image(page, _burned_render(page, page_bands))
+            vector_pages.discard(n)
+            raster_pages.add(n)
+        report.rects_applied += len(page_bands)
+        if n not in changed_pages:
+            changed_pages.add(n)
+            report.pages_changed += 1
+    for n in sorted(withhold):
+        _withhold_page(doc[n])
+        vector_pages.discard(n)
+        raster_pages.add(n)
+        report.withheld_pages.append(n + 1)
+        if n not in changed_pages:
+            changed_pages.add(n)
+            report.pages_changed += 1
+    guidance.missing = [(p, k, v, False) for p, k, v, _why in left] + keep
+    # `fallback` says why each value still holds the document after the fallback.
+    report.unplaced = [
+        {
+            "page": None if p is None else p + 1,
+            "kind": k,
+            "shape": pdf_ocr._shape(v),
+            "fallback": why,
+        }
+        for p, k, v, why in [*left, *((p, k, v, "blank page") for p, k, v, _ok in keep)]
+    ]
 
 
 def _residue_pass(
@@ -1076,6 +1457,7 @@ def redact_pdf(
     ocr: bool = False,
     transcript: Mapping[int, str] | str | None = None,
     trusted_unicode: bool = False,
+    unplaced_fallback: str | None = None,
 ) -> PdfRedactionReport:
     """Redact ``source`` into ``destination``, or measure it with ``dry_run``.
 
@@ -1105,6 +1487,27 @@ def redact_pdf(
     PDF: a legacy-font page decodes to Latin-looking bytes the detectors cannot read, so
     trusting it would publish its identifiers as a "redacted" document (module rule 2). The
     report records the flag and the pages it changed (``trusted_unicode_pages``).
+
+    ``unplaced_fallback`` (needs ``ocr=True``; default ``None``, off) is what happens to a
+    guided value no exact match placed, instead of holding the document:
+
+    - ``"line"``: it is re-located FUZZILY in OCR reads of a raster page's original render (a
+      vector page: its glyph map, then an OCR read of it for what is still short)
+      (Devanagari/ASCII digits, any spacing and separators, digit look-alike letters,
+      ``len // 4`` edits) and the WHOLE line it sits on is blacked out, full width; a
+      vector page with such a line becomes a burned render (no text layer). What is
+      still not found holds the document, as without the option.
+    - ``"page"``: ``"line"`` first; then a value still short has its page replaced by a
+      "page withheld: contains personal data" placeholder. A value whose page is unknown
+      (an unanchored transcript) withholds every page that shows part of it
+      (:func:`pdf_ocr.partially_shows`); if no page does, the document is still held.
+
+    The report lists what it did (``fallback_lines``, ``withheld_pages``). The residue
+    pass and the verification of the written file gate the result exactly as before.
+
+    Independently of the option, a scan page whose text layer survives stripping (text
+    outside the page box, or in a form XObject) is replaced by a burned render of itself
+    rather than refusing the document (``text_layer_rasterised_pages``).
     """
 
     if not source.is_file():
@@ -1124,14 +1527,27 @@ def redact_pdf(
             )
         if destination.exists():
             raise ValueError(f"refusing to overwrite {destination}")
+    if unplaced_fallback is not None and unplaced_fallback not in UNPLACED_FALLBACKS:
+        raise ValueError(
+            f"unplaced_fallback must be one of {UNPLACED_FALLBACKS} or None, "
+            f"not {unplaced_fallback!r}"
+        )
+    if unplaced_fallback is not None and not ocr:
+        raise ValueError(
+            "unplaced_fallback needs ocr=True: it re-locates values in OCR reads"
+        )
     if ocr and not pdf_ocr.tesseract_available("nep+eng"):
         raise ValueError(
             "ocr=True needs the tesseract binary with the nep and eng language data; "
             "refusing rather than passing scanned pages through unread"
         )
-    guidance = _Guidance(transcript or {}, mode)
+    guidance = _Guidance(
+        transcript or {}, mode, keep_reads=unplaced_fallback is not None
+    )
 
-    report = PdfRedactionReport(trusted_unicode=trusted_unicode)
+    report = PdfRedactionReport(
+        trusted_unicode=trusted_unicode, unplaced_fallback=unplaced_fallback
+    )
     with fitz.open(source) as doc:
         # 🛑 An encrypted document reaches here happily and only fails on the first page
         # access, as a bare `ValueError: document closed or encrypted` from deep inside
@@ -1211,11 +1627,15 @@ def redact_pdf(
 
         vector_pages: set[int] = set()
         raster_pages: set[int] = set()
+        blank_pages: set[int] = set()
+        # Pages counted in report.pages_changed, so the fallback counts a page once.
+        changed_pages: set[int] = set()
         for page in doc:
             number = page.number
             page_class = classes[number]
             if page_class is PageClass.BLANK and number not in image_pages:
                 report.pages_by_path["blank"] += 1
+                blank_pages.add(number)
                 guidance.blank(page, report)
                 continue
             if number in image_pages:
@@ -1234,6 +1654,7 @@ def redact_pdf(
                     if removed or placement.boxes:
                         report.pages_changed += 1
                         report.values_removed += removed
+                        changed_pages.add(number)
                     vector_pages.add(number)
                     report.pages_by_path["vector"] += 1
                     continue
@@ -1243,6 +1664,20 @@ def redact_pdf(
             raster_pages.add(number)
             report.pages_by_path["flatten"] += 1
         guidance.settle(doc, source, raster_pages, report)
+        if unplaced_fallback is not None and guidance.missing:
+            # Every raster page was counted by its own path.
+            changed_pages |= raster_pages
+            _apply_unplaced_fallback(
+                doc,
+                source,
+                unplaced_fallback,
+                guidance,
+                blank_pages,
+                vector_pages,
+                raster_pages,
+                changed_pages,
+                report,
+            )
 
         # Rule 3. After the pages, because adding redaction annotations puts entries in the
         # same chain this walks -- ours are consumed by `apply_redactions` above, so by here
