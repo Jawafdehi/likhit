@@ -323,7 +323,9 @@ def _targets(text: str, mode: RedactionMode, stats: Counter) -> list:
     return kept
 
 
-def page_glyph_map(page: fitz.Page) -> tuple[str, list[fitz.Rect | None]]:
+def page_glyph_map(
+    page: fitz.Page, *, decoders: Mapping[str, Callable[[str], str]] | None = None
+) -> tuple[str, list[fitz.Rect | None]]:
     """``(text, rects)`` where ``rects[i]`` is the rectangle of ``text[i]``, or ``None``.
 
     🛑 **This is the mapping the whole module turns on, and it is not ``search_for``.** An
@@ -346,19 +348,42 @@ def page_glyph_map(page: fitz.Page) -> tuple[str, list[fitz.Rect | None]]:
     :func:`likhit.extractors.font_based._char_position` already pairs characters on. On a
     legacy-encoded page the rectangles here are equally correct and only ``ch["c"]`` is wrong,
     which is why mapping likhit's decode onto this is what unblocks :data:`PageClass.LEGACY`.
+
+    ``decoders`` (font -> legacy decoder) is :func:`legacy_glyph_map`'s view of the same
+    extraction -- one ``get_text`` site for both, so the decoded map can never be drawn
+    from a different flag word than the one the page is classified and redacted on.
     """
 
     raw = page.get_text("rawdict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
     chars: list[str] = []
     rects: list[fitz.Rect | None] = []
+    cache: dict[tuple[str, str], str] = {}
     for block in raw.get("blocks", ()):
         if "lines" not in block:
             continue
         for line in block["lines"]:
             for span in line["spans"]:
+                decode = None
+                visible = True
+                if decoders is not None:
+                    font = str(span.get("font", ""))
+                    decode = decoders.get(font) or decoders.get(font.split("+", 1)[-1])
+                    visible = _span_is_visible(span)
                 for char in span.get("chars", ()):
-                    chars.append(char["c"])
-                    rects.append(fitz.Rect(char["bbox"]))
+                    rect = fitz.Rect(char["bbox"])
+                    glyph = char["c"]
+                    if not visible:
+                        out = _UNSEEN_GLYPH
+                    elif decode is None or glyph.isspace():
+                        out = glyph
+                    else:
+                        key = (span.get("font", ""), glyph)
+                        if key not in cache:
+                            cache[key] = decode(glyph)
+                        out = cache[key]
+                    for ch in out:
+                        chars.append(ch)
+                        rects.append(rect)
             chars.append("\n")
             rects.append(None)
     return "".join(chars), rects
@@ -434,36 +459,7 @@ def legacy_glyph_map(
     carry ink.
     """
 
-    raw = page.get_text("rawdict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
-    chars: list[str] = []
-    rects: list[fitz.Rect | None] = []
-    cache: dict[tuple[str, str], str] = {}
-    for block in raw.get("blocks", ()):
-        if "lines" not in block:
-            continue
-        for line in block["lines"]:
-            for span in line["spans"]:
-                font = str(span.get("font", ""))
-                decode = decoders.get(font) or decoders.get(font.split("+", 1)[-1])
-                visible = _span_is_visible(span)
-                for char in span.get("chars", ()):
-                    rect = fitz.Rect(char["bbox"])
-                    glyph = char["c"]
-                    if not visible:
-                        out = _UNSEEN_GLYPH
-                    elif decode is None or glyph.isspace():
-                        out = glyph
-                    else:
-                        key = (font, glyph)
-                        if key not in cache:
-                            cache[key] = decode(glyph)
-                        out = cache[key]
-                    for ch in out:
-                        chars.append(ch)
-                        rects.append(rect)
-            chars.append("\n")
-            rects.append(None)
-    return "".join(chars), rects
+    return page_glyph_map(page, decoders=decoders)
 
 
 def _merge_rects(rects: list[fitz.Rect]) -> list[fitz.Rect]:
