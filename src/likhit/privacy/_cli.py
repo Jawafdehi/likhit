@@ -95,8 +95,9 @@ def build_redact_parser() -> argparse.ArgumentParser:
         help="with --ocr: instead of refusing the document for a transcript value no "
         "exact match placed, 'line' re-locates it fuzzily by OCR and blacks out its whole "
         "line; 'page' also replaces the page of a value still not found by a 'page "
-        "withheld' placeholder (a value no page shows any part of still refuses). Off "
-        "by default",
+        "withheld' placeholder (a value no page shows any part of still refuses, unless "
+        "only the text layer carries it where the page shows no ink: then every page is "
+        "rasterised and the text layer dropped). Off by default",
     )
     pdf.add_argument(
         "--mode",

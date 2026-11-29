@@ -386,6 +386,20 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf.py",
+        "INVISIBLE_INK_LEVEL",
+    ): (
+        128,
+        "gray level at or below which a render pixel is ink when asking whether the page shows a text-layer value: mid-gray, so anti-aliased glyph edges and scan ink count and white/near-white paper does not",
+    ),
+    (
+        "likhit/privacy/pdf.py",
+        "INVISIBLE_INK_SHARE",
+    ): (
+        0.01,
+        "share of ink pixels in a text-layer value's glyph boxes above which the page may show it (and the text-layer-only fallback holds): printed digits fill well over a tenth of their boxes, white or invisible text over blank paper 0; 1% leaves room only for speckle",
+    ),
+    (
+        "likhit/privacy/pdf.py",
         "RESIDUE_ROUNDS",
     ): (
         2,

@@ -248,6 +248,12 @@ class PdfRedactionReport:
     #: 1-based scan pages whose text layer survived stripping (text outside the page box,
     #: in a form XObject, ...) and that were replaced by a burned render of themselves.
     text_layer_rasterised_pages: list[int] = field(default_factory=list)
+    #: Unplaced guided values that only the TEXT LAYER carries (no page image shows any
+    #: part of them): page, kind, masked shape and :data:`RASTERISED_ALL`. When this is
+    #: set, every page was rasterised and the text layer dropped.
+    text_layer_dropped: list[dict] = field(default_factory=list)
+    #: 1-based pages that fallback turned from text into a burned render of themselves.
+    rasterised_all_pages: list[int] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -271,6 +277,8 @@ class PdfRedactionReport:
             "fallback_lines": self.fallback_lines,
             "withheld_pages": self.withheld_pages,
             "text_layer_rasterised_pages": self.text_layer_rasterised_pages,
+            "text_layer_dropped": self.text_layer_dropped,
+            "rasterised_all_pages": self.rasterised_all_pages,
             "span_shapes": self.span_shapes,
             "no_matched_digits_recorded": True,
         }
@@ -1062,6 +1070,19 @@ def _replace_with_image(page: fitz.Page, png: bytes) -> None:
 #: Values of ``redact_pdf(unplaced_fallback=...)``.
 UNPLACED_FALLBACKS = ("line", "page")
 
+#: ``report.unplaced``/``report.text_layer_dropped`` reason for a value only the text
+#: layer carries: every page was rasterised and the text layer dropped.
+RASTERISED_ALL = "rasterised_all_text_layer_dropped"
+
+#: A pixel of the original page's render at or below this gray level is ink (0 black,
+#: 255 white) when deciding whether the text layer prints a value where the page shows
+#: nothing (``_text_layer_only``).
+INVISIBLE_INK_LEVEL = 128
+#: The share of ink pixels inside a text-layer value's glyph boxes above which the page
+#: may SHOW that value (a scanner's invisible OCR layer over printed digits). Digits fill
+#: well over a tenth of their boxes; white or off-page text leaves 0.
+INVISIBLE_INK_SHARE = 0.01
+
 #: What a withheld page says, in Nepali and English.
 WITHHELD_PAGE_TEXT = (
     "यो पृष्ठ रोकिएको छ: व्यक्तिगत विवरण",
@@ -1116,6 +1137,57 @@ def _withhold_page(page: fitz.Page) -> None:
     _replace_with_image(page, _placeholder_png(whole.width, whole.height))
 
 
+def _text_layer_only(
+    original: fitz.Document,
+    pages: list[int],
+    value: str,
+    exclude: frozenset[str],
+) -> str | None:
+    """Whether ``value``, which no read of any page image shows any part of, is carried by
+    the ORIGINAL text layer only: ``None`` when it is, else why not.
+
+    The value must be found in some page's original text layer (its glyph map, the
+    fallback's fuzzy search) -- evidence that the transcript took it from there rather
+    than from a picture our OCR cannot read -- and every such print must sit where the
+    original page shows no ink (:data:`INVISIBLE_INK_SHARE`): white text, text outside
+    the page box, text under an opaque blank image. A scanner's invisible OCR layer over
+    printed digits fails that test: the picture there may show the value to a reader even
+    though no OCR read did, so it stays held.
+    """
+
+    prints = 0
+    for n in pages:
+        page = original[n]
+        text, rects = page_glyph_map(page)
+        loc = pdf_ocr.Locator(text, rects, ocr=False)
+        spans = pdf_ocr.relocate_value(loc, value, exclude=exclude)
+        if not spans:
+            continue
+        whole = _unrotated_rect(page)
+        rotation = page.rotation
+        page.set_rotation(0)
+        try:
+            for s, e in spans:
+                prints += 1
+                for rect in (r for r in rects[s:e] if r is not None):
+                    area = fitz.Rect(rect) & whole
+                    if area.is_empty:
+                        continue
+                    # Same render as `_burned_render` (what the rasterised page will be).
+                    pix = page.get_pixmap(
+                        dpi=FLATTEN_DPI,
+                        colorspace=fitz.csGRAY,
+                        annots=False,
+                        clip=area,
+                    )
+                    ink = sum(1 for b in pix.samples if b <= INVISIBLE_INK_LEVEL)
+                    if ink > INVISIBLE_INK_SHARE * max(len(pix.samples), 1):
+                        return "text layer prints it over ink"
+        finally:
+            page.set_rotation(rotation)
+    return None if prints else "no page shows part of it"
+
+
 def _apply_unplaced_fallback(
     doc: fitz.Document,
     source: Path,
@@ -1142,6 +1214,16 @@ def _apply_unplaced_fallback(
        :func:`pdf_ocr.partially_shows` it; if NO page does, it stays unplaced and the
        document stays held -- a known value is never published on a page nobody could
        find. Nor is a document published whose every non-blank page would be withheld.
+
+    3. **Text layer only** (either level). A value whose page is unknown and that NO
+       read of any page -- the OCR reads of every page's original render, and the
+       vector pages' glyph maps -- shows any part of, but that the original text layer
+       carries where the page shows no ink (:func:`_text_layer_only`): every page is
+       rasterised and the text layer dropped. The output is pictures only and no
+       picture shows the value, so it cannot carry it
+       (``report.text_layer_dropped``, ``report.rasterised_all_pages``, reason
+       :data:`RASTERISED_ALL`). Only when that clears the document: if any other value
+       still holds it, nothing is rasterised.
 
     Never for a value of a BLANK page (a wrong transcript): that still holds. Whatever
     this does, the residue pass and :func:`_verify` still gate the written file.
@@ -1281,41 +1363,54 @@ def _apply_unplaced_fallback(
         # (page, kind, value, why it still holds)
         left: list[tuple[int | None, str, str, str]] = []
         withheld_for: list[tuple[int | None, str, str]] = []
+        # Occurrences only the text layer carries: cleared by rasterising every page.
+        hidden: list[tuple[int | None, str, str]] = []
         for group, count in short.items():
             if count <= 0:
                 continue
-            page_number, _key = group
+            page_number, key = group
             kind, value = sample[group]
             occurrences = [(page_number, kind, value)] * count
             why = "no creditable line match" if group in matched else "no line matches"
-            if level == "page":
-                if page_number is not None:
-                    shown = {page_number}
-                else:
-                    # 🛑 Only on evidence nothing counts yet: an exact print already
-                    # placed (or a line already credited) is not where the MISSING copy
-                    # is, and withholding its page would publish the copy that is.
-                    # Every read of every page, the vector pages' pixels included:
-                    # stopping at the first source that names a page would clear the
-                    # copies only another source shows (a broken ToUnicode map).
-                    shown = {
-                        n
-                        for n in pages
-                        if any(
-                            pdf_ocr.partially_shows(unowned(n, loc), value)
-                            for loc in (*locators(n), *pixel_reads(n))
-                        )
-                    }
-                if shown:
-                    withhold |= shown
-                    withheld_for += occurrences
+            if page_number is not None:
+                shown = {page_number} if level == "page" else set()
+            elif group in matched and level != "page":
+                # A line matched (its credit is short): a page shows it.
+                shown = {-1}
+            else:
+                # 🛑 Only on evidence nothing counts yet: an exact print already
+                # placed (or a line already credited) is not where the MISSING copy
+                # is, and withholding its page would publish the copy that is.
+                # Every read of every page, the vector pages' pixels included:
+                # stopping at the first source that names a page would clear the
+                # copies only another source shows (a broken ToUnicode map).
+                shown = {
+                    n
+                    for n in pages
+                    if any(
+                        pdf_ocr.partially_shows(unowned(n, loc), value)
+                        for loc in (*locators(n), *pixel_reads(n))
+                    )
+                }
+            if level == "page" and shown:
+                withhold |= shown
+                withheld_for += occurrences
+                continue
+            if page_number is None and not shown:
+                # No picture shows any part of it: is it the text layer's alone?
+                why = _text_layer_only(original, pages, value, keys - {key}) or ""
+                if not why:
+                    hidden += occurrences
                     continue
-                why = "no page shows part of it"
             left += [(*o, why) for o in occurrences]
         if withhold and not set(pages) - withhold:
             # Every page withheld is no document: hold it instead.
             left += [(*o, "every page would be withheld") for o in withheld_for]
             withhold = set()
+        rasterise_all = bool(hidden) and not left
+        if hidden and not rasterise_all:
+            # Something else holds the document anyway: rasterising would buy nothing.
+            left += [(*o, "no page shows part of it") for o in hidden]
 
     for n, page_bands in sorted(bands.items()):
         if n in withhold:
@@ -1339,6 +1434,29 @@ def _apply_unplaced_fallback(
         if n not in changed_pages:
             changed_pages.add(n)
             report.pages_changed += 1
+    if rasterise_all:
+        # 🛑 The value is in no picture, so a document of pictures only cannot carry
+        # it: every page still drawn from text becomes a burned render of itself (its
+        # redactions already applied), and the residue pass and `_verify` read them
+        # all as raster pages.
+        for n in sorted(vector_pages):
+            page = doc[n]
+            _replace_with_image(page, _burned_render(page, []))
+            raster_pages.add(n)
+            report.rasterised_all_pages.append(n + 1)
+            if n not in changed_pages:
+                changed_pages.add(n)
+                report.pages_changed += 1
+        vector_pages.clear()
+        report.text_layer_dropped = [
+            {
+                "page": None,
+                "kind": k,
+                "shape": pdf_ocr._shape(v),
+                "fallback": RASTERISED_ALL,
+            }
+            for _p, k, v in hidden
+        ]
     guidance.missing = [(p, k, v, False) for p, k, v, _why in left] + keep
     # `fallback` says why each value still holds the document after the fallback.
     report.unplaced = [
