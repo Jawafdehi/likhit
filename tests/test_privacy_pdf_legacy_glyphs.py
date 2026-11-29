@@ -137,6 +137,28 @@ def test_white_legacy_glyphs_are_masked_out():
     assert MOBILE not in text
 
 
+@pytest.mark.parametrize("cover", ["white box", "image"])
+def test_legacy_glyphs_covered_by_a_later_drawing_are_masked_out(cover):
+    # The span is black and opaque, but something drawn after it hides it: its colour
+    # and alpha say "visible", the render does not.
+    doc = _preeti_page(MOBILE_PREETI)
+    page = doc[0]
+    box = _keystroke_rect(page, MOBILE_PREETI)
+    if cover == "white box":
+        page.draw_rect(box, color=(1, 1, 1), fill=(1, 1, 1), overlay=True)
+    else:
+        pix = fitz.Pixmap(fitz.csGRAY, fitz.IRect(0, 0, 8, 8))
+        pix.set_rect(pix.irect, (180,))
+        page.insert_image(box, pixmap=pix, overlay=True)
+    decoders = pdf_module.legacy_font_decoders(doc)
+
+    text, _rects = pdf_module.legacy_glyph_map(page, decoders)
+
+    assert MOBILE not in text
+    # The rest of the page (visible) is still decoded.
+    assert "नेपाल" in text or "न" in text
+
+
 # -------------------------------------------------------------------------- placement credit
 def test_a_shown_glyph_map_credits_placement_and_a_plain_one_does_not():
     loc = Locator(f"सम्पर्क नं. {MOBILE}\n", [fitz.Rect(0, 0, 5, 5)] * 22, ocr=False)
@@ -185,6 +207,28 @@ def test_an_invisible_preeti_print_does_not_place_the_value(tmp_path, blind_ocr)
     # Only ink credits: the same keystrokes in render mode 3 leave the value unplaced.
     doc = _preeti_page(MOBILE_PREETI, render_mode=3)
     src = tmp_path / "invisible.pdf"
+    doc.save(src)
+
+    report = redact_pdf(
+        src,
+        None,
+        mode=RedactionMode.STRICT,
+        ocr=True,
+        dry_run=True,
+        transcript=TRANSCRIPT,
+    )
+
+    assert report.unplaced == [
+        {"page": None, "kind": "PHONE-NO", "shape": "##########"}
+    ]
+
+
+def test_a_covered_preeti_print_does_not_place_the_value(tmp_path, blind_ocr):
+    doc = _preeti_page(MOBILE_PREETI)
+    page = doc[0]
+    box = _keystroke_rect(page, MOBILE_PREETI)
+    page.draw_rect(box, color=(1, 1, 1), fill=(1, 1, 1), overlay=True)
+    src = tmp_path / "covered.pdf"
     doc.save(src)
 
     report = redact_pdf(

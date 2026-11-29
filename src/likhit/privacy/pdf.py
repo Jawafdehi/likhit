@@ -457,9 +457,83 @@ def legacy_glyph_map(
     typed in Preeti. Glyphs a reader cannot see (render mode 3, white) become
     :data:`_UNSEEN_GLYPH`: this map credits placement (``Locator.shown``), so it must only
     carry ink.
+
+    🛑 **Visible means rendered.** A span's colour and alpha say nothing about what is
+    drawn over it later: an opaque image or a white box can cover a glyph whose span is
+    black. So each glyph is also checked on the page's own render: it counts only when
+    removing the text layer changes the pixels inside its box (:func:`_glyphs_drawn`). A
+    covered copy of a value can therefore never place it while a visible copy elsewhere
+    stays unread.
     """
 
-    return page_glyph_map(page, decoders=decoders)
+    text, rects = page_glyph_map(page, decoders=decoders)
+    drawn = _glyphs_drawn(page, rects)
+    chars = [
+        ch if rect is None or drawn.get(_rect_key(rect), False) else _UNSEEN_GLYPH
+        for ch, rect in zip(text, rects)
+    ]
+    return "".join(chars), rects
+
+
+#: Gray levels (0-255) a pixel inside a glyph's box must change by, between the page's
+#: render and its render without a text layer, for the glyph to count as drawn.
+VISIBLE_GLYPH_DIFF = 64
+
+
+def _rect_key(rect: fitz.Rect) -> tuple[float, float, float, float]:
+    return (rect.x0, rect.y0, rect.x1, rect.y1)
+
+
+def _glyphs_drawn(
+    page: fitz.Page, rects: list[fitz.Rect | None]
+) -> dict[tuple[float, float, float, float], bool]:
+    """For each glyph box: does the page's render show the glyph?
+
+    The page is rendered as it is and again with its whole text layer removed (images and
+    line art kept); a glyph is drawn when some pixel inside its box differs by
+    :data:`VISIBLE_GLYPH_DIFF` or more. Text under an opaque image or box, white text, and
+    invisible text (render mode 3) all leave the two renders identical there.
+    """
+
+    boxes = {_rect_key(rect): rect for rect in rects if rect is not None}
+    if not boxes:
+        return {}
+    scale = fitz.Matrix(FLATTEN_DPI / 72.0, FLATTEN_DPI / 72.0)
+
+    def render(target: fitz.Page) -> fitz.Pixmap:
+        rotation = target.rotation
+        target.set_rotation(0)
+        try:
+            return target.get_pixmap(
+                dpi=FLATTEN_DPI, colorspace=fitz.csGRAY, annots=False
+            )
+        finally:
+            target.set_rotation(rotation)
+
+    shown = render(page)
+    with fitz.open() as scratch:
+        scratch.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+        bare = scratch[0]
+        _strip_text_layer(bare)
+        hidden = render(bare)
+    seen, bare_px = shown.samples, hidden.samples
+    width, origin = shown.width, fitz.IRect(shown.irect)
+    drawn: dict[tuple[float, float, float, float], bool] = {}
+    for key, rect in boxes.items():
+        area = fitz.IRect((rect * scale).round()) & shown.irect & hidden.irect
+        rows = (
+            (
+                (y - origin.y0) * width + area.x0 - origin.x0,
+                (y - origin.y0) * width + area.x1 - origin.x0,
+            )
+            for y in range(area.y0, area.y1)
+        )
+        drawn[key] = not area.is_empty and any(
+            abs(a - b) >= VISIBLE_GLYPH_DIFF
+            for start, end in rows
+            for a, b in zip(seen[start:end], bare_px[start:end])
+        )
+    return drawn
 
 
 def _merge_rects(rects: list[fitz.Rect]) -> list[fitz.Rect]:
