@@ -330,6 +330,16 @@ system default) and refuses to start without them.
   invisible OCR layer carries digits nobody has checked.
 - **Legacy-font page**, or a Unicode page whose glyph layer lacks a value the transcript has
   (a broken ToUnicode map): the page is replaced by a burned 200-dpi render of itself.
+  On a legacy-font page (Preeti, Kantipur, PCS Nepali, Himali and kin -- by font name, or
+  an ordinary-named font whose text likhit's content detection reads as legacy keystrokes,
+  as when Word's Preeti text is printed without the face) the glyphs are also **decoded in
+  place** with likhit's own legacy maps, each glyph keeping its box: Preeti's `(*%!@#` is
+  read as `९८५१२३` on those six glyphs (digits and separators decode one to one, never
+  reordered). The rules and the transcript values are matched on that decoded text beside
+  the OCR read, so a value is found in either form (Unicode where typed in Unicode, its
+  legacy encoding where typed in Preeti); its exact match places it, and its glyph boxes
+  are burned. Only visible glyphs count (not render mode 3, not white). The journal lists
+  these pages in `legacy_glyph_pages`.
 - **Unicode page**: glyphs deleted as before.
 
 To see which values were not placed, before or instead of writing:

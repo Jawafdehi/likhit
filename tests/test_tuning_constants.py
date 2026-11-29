@@ -386,6 +386,20 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf.py",
+        "VISIBLE_GLYPH_DIFF",
+    ): (
+        64,
+        "gray levels a pixel inside a legacy glyph's box must change by between the page's render and its render without a text layer for the glyph to count as drawn (pr-agent on likhit#149: colour and alpha cannot see a later opaque cover). A quarter of the range: measured at 200 dpi, a black glyph changes its core pixels by 128 (on a mid-gray image) to 255 (on white) levels, while the two renders are identical outside glyph boxes; 64 keeps only the anti-aliased glyph edges out",
+    ),
+    (
+        "likhit/privacy/pdf.py",
+        "INVISIBLE_SPAN_LEVEL",
+    ): (
+        250,
+        "a span drawn this light or lighter on every RGB channel (0-255) is white text on white paper, not ink: the decoded legacy glyph map, which credits placement, masks it. The same 250 the ink test of likhit #148 drew its line at (anything but near-pure white is ink)",
+    ),
+    (
+        "likhit/privacy/pdf.py",
         "RESIDUE_ROUNDS",
     ): (
         2,

@@ -253,6 +253,9 @@ class PdfRedactionReport:
     #: part of the value (see ``_apply_unplaced_fallback``). Kind, masked shape, copies
     #: placed and copies the transcript has -- never the value.
     transcript_surplus: list[dict] = field(default_factory=list)
+    #: 1-based legacy-font pages whose glyphs were decoded in place and read beside OCR
+    #: (:func:`legacy_glyph_map`).
+    legacy_glyph_pages: list[int] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -277,6 +280,7 @@ class PdfRedactionReport:
             "withheld_pages": self.withheld_pages,
             "text_layer_rasterised_pages": self.text_layer_rasterised_pages,
             "transcript_surplus": self.transcript_surplus,
+            "legacy_glyph_pages": self.legacy_glyph_pages,
             "span_shapes": self.span_shapes,
             "no_matched_digits_recorded": True,
         }
@@ -325,7 +329,9 @@ def _targets(text: str, mode: RedactionMode, stats: Counter) -> list:
     return kept
 
 
-def page_glyph_map(page: fitz.Page) -> tuple[str, list[fitz.Rect | None]]:
+def page_glyph_map(
+    page: fitz.Page, *, decoders: Mapping[str, Callable[[str], str]] | None = None
+) -> tuple[str, list[fitz.Rect | None]]:
     """``(text, rects)`` where ``rects[i]`` is the rectangle of ``text[i]``, or ``None``.
 
     🛑 **This is the mapping the whole module turns on, and it is not ``search_for``.** An
@@ -348,22 +354,192 @@ def page_glyph_map(page: fitz.Page) -> tuple[str, list[fitz.Rect | None]]:
     :func:`likhit.extractors.font_based._char_position` already pairs characters on. On a
     legacy-encoded page the rectangles here are equally correct and only ``ch["c"]`` is wrong,
     which is why mapping likhit's decode onto this is what unblocks :data:`PageClass.LEGACY`.
+
+    ``decoders`` (font -> legacy decoder) is :func:`legacy_glyph_map`'s view of the same
+    extraction -- one ``get_text`` site for both, so the decoded map can never be drawn
+    from a different flag word than the one the page is classified and redacted on.
     """
 
     raw = page.get_text("rawdict", flags=fitz.TEXT_PRESERVE_WHITESPACE)
     chars: list[str] = []
     rects: list[fitz.Rect | None] = []
+    cache: dict[tuple[str, str], str] = {}
     for block in raw.get("blocks", ()):
         if "lines" not in block:
             continue
         for line in block["lines"]:
             for span in line["spans"]:
+                decode = None
+                visible = True
+                if decoders is not None:
+                    font = str(span.get("font", ""))
+                    decode = decoders.get(font) or decoders.get(font.split("+", 1)[-1])
+                    visible = _span_is_visible(span)
                 for char in span.get("chars", ()):
-                    chars.append(char["c"])
-                    rects.append(fitz.Rect(char["bbox"]))
+                    rect = fitz.Rect(char["bbox"])
+                    glyph = char["c"]
+                    if not visible:
+                        out = _UNSEEN_GLYPH
+                    elif decode is None or glyph.isspace():
+                        out = glyph
+                    else:
+                        key = (span.get("font", ""), glyph)
+                        if key not in cache:
+                            cache[key] = decode(glyph)
+                        out = cache[key]
+                    for ch in out:
+                        chars.append(ch)
+                        rects.append(rect)
             chars.append("\n")
             rects.append(None)
     return "".join(chars), rects
+
+
+#: A span is invisible when it is drawn in this colour or lighter on every channel (0-255)
+#: -- white text on white paper -- or with zero alpha (text render mode 3).
+INVISIBLE_SPAN_LEVEL = 250
+
+#: What :func:`legacy_glyph_map` writes for a glyph a reader cannot see: not a digit, not a
+#: separator, so no value can be matched through it.
+_UNSEEN_GLYPH = "\u2588"
+
+
+def _span_is_visible(span: dict) -> bool:
+    """Whether a ``rawdict`` span draws ink: not render mode 3 (alpha 0), not white."""
+
+    if span.get("alpha", 255) == 0:
+        return False
+    colour = int(span.get("color", 0) or 0)
+    channels = ((colour >> 16) & 0xFF, (colour >> 8) & 0xFF, colour & 0xFF)
+    return not all(c >= INVISIBLE_SPAN_LEVEL for c in channels)
+
+
+def legacy_font_decoders(doc: fitz.Document) -> dict[str, Callable[[str], str]]:
+    """Font name -> likhit's legacy-font decoder, for every legacy font on ``doc``.
+
+    The same two routes conversion takes: a font whose NAME is a legacy Devanagari layout
+    (Preeti, Kantipur, PCS Nepali, Himali, ... -- :mod:`likhit.extractors.legacy_maps`),
+    and a font with an ordinary name whose span text reads as legacy keystrokes
+    (:func:`likhit.extractors.font_based.detect_content_legacy_fonts`) -- the shape of a
+    Word file typed in Preeti and printed by LibreOffice without the face installed, where
+    the page draws Preeti's keystrokes in a fallback Latin font.
+    """
+
+    # Imported here: the extractors are conversion's machinery, heavy to import, and only a
+    # document with a legacy page needs them.
+    from functools import partial
+
+    from ..extractors import font_based, legacy_maps
+
+    decoders: dict[str, Callable[[str], str]] = {
+        font: partial(font_based.decode_with_legacy_map, choice=choice)
+        for font, choice in font_based.detect_content_legacy_fonts(doc).items()
+    }
+    for page in doc:
+        for _xref, _ext, _type, basefont, *_rest in page.get_fonts():
+            for name in {basefont, basefont.split("+", 1)[-1]}:
+                if name and name not in decoders:
+                    converter = legacy_maps.get_converter(name)
+                    if converter is not None:
+                        decoders[name] = converter
+    return decoders
+
+
+def legacy_glyph_map(
+    page: fitz.Page, decoders: Mapping[str, Callable[[str], str]]
+) -> tuple[str, list[fitz.Rect | None]]:
+    """:func:`page_glyph_map` with every legacy-font glyph decoded to Unicode, in place.
+
+    Each glyph of a span in a font of ``decoders`` is decoded ON ITS OWN, and every
+    character it decodes to gets that glyph's rectangle. That is exact for what redaction
+    places: likhit's legacy maps decode each digit and each separator key to one character
+    and never reorder them (see :data:`PageClass.LEGACY`), so the k-th decoded digit of a
+    value is the k-th glyph that printed it -- Preeti's ``(*%!@#`` is ``९८५१२३``, boxed on
+    those six glyphs. Letters may come out in keystroke order (a short i before its
+    consonant), which only the label patterns see, and they are permissive.
+
+    Spans in other fonts are kept as they are, so a page holds both forms of a value: the
+    Unicode one where it is typed in Unicode, the legacy encoding (decoded) where it is
+    typed in Preeti. Glyphs a reader cannot see (render mode 3, white) become
+    :data:`_UNSEEN_GLYPH`: this map credits placement (``Locator.shown``), so it must only
+    carry ink.
+
+    🛑 **Visible means rendered.** A span's colour and alpha say nothing about what is
+    drawn over it later: an opaque image or a white box can cover a glyph whose span is
+    black. So each glyph is also checked on the page's own render: it counts only when
+    removing the text layer changes the pixels inside its box (:func:`_glyphs_drawn`). A
+    covered copy of a value can therefore never place it while a visible copy elsewhere
+    stays unread.
+    """
+
+    text, rects = page_glyph_map(page, decoders=decoders)
+    drawn = _glyphs_drawn(page, rects)
+    chars = [
+        ch if rect is None or drawn.get(_rect_key(rect), False) else _UNSEEN_GLYPH
+        for ch, rect in zip(text, rects)
+    ]
+    return "".join(chars), rects
+
+
+#: Gray levels (0-255) a pixel inside a glyph's box must change by, between the page's
+#: render and its render without a text layer, for the glyph to count as drawn.
+VISIBLE_GLYPH_DIFF = 64
+
+
+def _rect_key(rect: fitz.Rect) -> tuple[float, float, float, float]:
+    return (rect.x0, rect.y0, rect.x1, rect.y1)
+
+
+def _glyphs_drawn(
+    page: fitz.Page, rects: list[fitz.Rect | None]
+) -> dict[tuple[float, float, float, float], bool]:
+    """For each glyph box: does the page's render show the glyph?
+
+    The page is rendered as it is and again with its whole text layer removed (images and
+    line art kept); a glyph is drawn when some pixel inside its box differs by
+    :data:`VISIBLE_GLYPH_DIFF` or more. Text under an opaque image or box, white text, and
+    invisible text (render mode 3) all leave the two renders identical there.
+    """
+
+    boxes = {_rect_key(rect): rect for rect in rects if rect is not None}
+    if not boxes:
+        return {}
+    scale = fitz.Matrix(FLATTEN_DPI / 72.0, FLATTEN_DPI / 72.0)
+
+    def render(target: fitz.Page) -> fitz.Pixmap:
+        rotation = target.rotation
+        target.set_rotation(0)
+        try:
+            return target.get_pixmap(
+                dpi=FLATTEN_DPI, colorspace=fitz.csGRAY, annots=False
+            )
+        finally:
+            target.set_rotation(rotation)
+
+    shown = render(page)
+    with fitz.open() as scratch:
+        scratch.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+        bare = scratch[0]
+        _strip_text_layer(bare)
+        hidden = render(bare)
+    seen, bare_px = shown.samples, hidden.samples
+    width, origin = shown.width, fitz.IRect(shown.irect)
+    drawn: dict[tuple[float, float, float, float], bool] = {}
+    for key, rect in boxes.items():
+        area = fitz.IRect((rect * scale).round()) & shown.irect & hidden.irect
+        rows = (
+            (
+                (y - origin.y0) * width + area.x0 - origin.x0,
+                (y - origin.y0) * width + area.x1 - origin.x0,
+            )
+            for y in range(area.y0, area.y1)
+        )
+        drawn[key] = not area.is_empty and any(
+            abs(a - b) >= VISIBLE_GLYPH_DIFF
+            for start, end in rows
+            for a, b in zip(seen[start:end], bare_px[start:end])
+        )
+    return drawn
 
 
 def _merge_rects(rects: list[fitz.Rect]) -> list[fitz.Rect]:
@@ -1006,16 +1182,35 @@ def _flatten_page(
     mode: RedactionMode,
     report: PdfRedactionReport,
     guidance: _Guidance,
+    legacy: Mapping[str, Callable[[str], str]] | None = None,
 ) -> None:
     """A vector page whose text cannot be trusted (legacy font, or a Unicode layer missing
-    values the transcript has): replace the page by a burned render of itself."""
+    values the transcript has): replace the page by a burned render of itself.
+
+    ``legacy`` (font -> decoder, :func:`legacy_font_decoders`) is given for a legacy-font
+    page: its glyphs, decoded in place (:func:`legacy_glyph_map`), are read beside the
+    OCR read. OCR cannot read a Preeti page drawn in a fallback Latin font (it sees
+    ``(*%!@#``, not ``९८५१२३``), while the decoded glyphs carry every value with its
+    exact box. Their rule hits are burned, and their exact matches credit guided values
+    (the glyphs are the page's visible ink, so they are ``shown``).
+    """
 
     loc = pdf_ocr.ocr_char_locator(page)
-    boxes = _record_targets(loc, page, mode, report, "page")
-    placement = guidance.locate(page, [loc], second_read=True)
+    locators = [loc]
+    if legacy:
+        text, rects = legacy_glyph_map(page, legacy)
+        if any(rect is not None for rect in rects):
+            locators.append(pdf_ocr.Locator(text, rects, ocr=False, shown=True))
+            report.legacy_glyph_pages.append(page.number + 1)
+    boxes: list[fitz.Rect] = []
+    seen: list[tuple[int, str, str, list[fitz.Rect]]] = []
+    for one in locators:
+        boxes += _record_targets(one, page, mode, report, "page", seen)
+    placement = guidance.locate(page, locators, second_read=True)
     boxes += placement.boxes
     guidance.record(page, placement, report)
-    guidance.keep(page.number, loc)
+    for one in locators:
+        guidance.keep(page.number, one)
     # 🛑 Not a whole-page redaction annotation, as before: it leaves a glyph that only
     # straddles the page edge (measured on converted court orders: one character
     # touching the page box, not inside it), and `_verify` then refused the whole
@@ -1182,7 +1377,8 @@ def _apply_unplaced_fallback(
             if n not in reads:
                 found = list(guidance.reads.get(n, ()))
                 if n in raster_pages:
-                    if len(found) < 2:
+                    # Two OCR reads; a decoded legacy glyph map kept beside them is not one.
+                    if sum(1 for loc in found if loc.ocr) < 2:
                         found.append(_second_read(original[n])())
                 else:
                     # A vector page: its glyph map, which placed its exact matches.
@@ -1703,6 +1899,12 @@ def redact_pdf(
             # With OCR every page class is handled, so nothing blocks the document.
             report.blocked_pages = []
 
+        # Decoders for the document's legacy fonts, read on its legacy pages beside OCR.
+        legacy = (
+            legacy_font_decoders(doc)
+            if ocr and PageClass.LEGACY in classes.values()
+            else {}
+        )
         vector_pages: set[int] = set()
         raster_pages: set[int] = set()
         blank_pages: set[int] = set()
@@ -1738,7 +1940,13 @@ def redact_pdf(
                     continue
                 # The glyph layer lacks a value the transcript has (a broken ToUnicode map,
                 # a CID font): the text layer is not the page a reader sees. Flatten it.
-            _flatten_page(page, mode, report, guidance)
+            _flatten_page(
+                page,
+                mode,
+                report,
+                guidance,
+                legacy if page_class is PageClass.LEGACY else None,
+            )
             raster_pages.add(number)
             report.pages_by_path["flatten"] += 1
         guidance.settle(doc, source, raster_pages, report)
@@ -1755,7 +1963,11 @@ def redact_pdf(
                 raster_pages,
                 changed_pages,
                 report,
-                frozenset(n for n, c in classes.items() if c is PageClass.LEGACY),
+                frozenset(
+                    n
+                    for n, c in classes.items()
+                    if c is PageClass.LEGACY and n + 1 not in report.legacy_glyph_pages
+                ),
             )
 
         # Rule 3. After the pages, because adding redaction annotations puts entries in the
