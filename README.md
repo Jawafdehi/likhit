@@ -363,9 +363,9 @@ run, or a cell boundary (the next glyph on the same printed row 0.8 glyph height
 away, even when the text layer puts only a line break or nothing between them) -- once
 for a 6-7 digit value, up to `n // 4` times from 8 digits; Devanagari, ASCII or mixed
 digits. Such a match must still stand alone: a digit glued on before or after it is a
-longer number, unless it sits in another cell of the row or the neighbouring line is
-itself a whole fragment of another number at least as long as this value's shortest (a
-column of numbers in a narrow cell). A digit the text layer glues on with nothing between
+longer number, unless it sits in another cell of the row or the neighbouring lines are,
+line for line, another number wrapped the same way (a column of numbers in a narrow cell:
+the same fragment lengths, nothing but digits and separators on those lines). A digit the text layer glues on with nothing between
 but the page prints a cell away does not make a number longer. A transcript value that
 spans a blank line (a table row number and the account after it) is split into its
 blocks; a block under 3 digits is dropped (it could never be placed, and identifies

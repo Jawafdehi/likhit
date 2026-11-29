@@ -18,7 +18,7 @@ This file starts at 0.1.8. For earlier releases, see the
   run, a table-cell boundary measured on the glyph boxes (0.8 glyph heights on one row) --
   once for 6-7 digits, up to `n // 4` times from 8, in Devanagari, ASCII or mixed digits;
   it must still stand alone, except beside another cell's number or in a column of
-  wrapped numbers. A digit glued on by the text layer but printed a cell away no longer
+  numbers wrapped the same way (line for line the same fragment lengths). A digit glued on by the text layer but printed a cell away no longer
   makes a number longer. Passport lists and list words typed without spaces between two
   numbers split into parts; a transcript value spanning a blank line splits into its
   blocks (blocks under 3 digits dropped).
@@ -27,7 +27,7 @@ This file starts at 0.1.8. For earlier releases, see the
   copy was placed exactly and no read of any page shows any other part of it (never in a
   document with a legacy-font page). Journalled as `transcript_surplus`.
 - **The post-save OCR residue loop also burns exact reads of transcript values** (JAW-167),
-  not only rule hits: with an unanchored transcript a further print of a value already
+  not only rule hits (a list value whole and member by member): with an unanchored transcript a further print of a value already
   placed elsewhere got no box when the first read garbled it, and the re-read of the
   written file then read it (an AG charge sheet refused by the caller's own re-read). Still
   readable after the rounds, it refuses the document as a rule hit does.

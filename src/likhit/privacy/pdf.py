@@ -1398,13 +1398,21 @@ def _apply_unplaced_fallback(
 def _guided_residue(
     loc: pdf_ocr.Locator, guided: list[tuple[str, str]]
 ) -> list[tuple[int, int]]:
-    """Exact reads of the transcript's removed values on a re-read: spans of ``loc``."""
+    """Exact reads of the transcript's removed values on a re-read: spans of ``loc``.
 
-    return [
-        span
-        for _kind, value in guided
-        for span in pdf_ocr.locate_value(loc, value, approximate=False)
-    ]
+    A list value (:func:`pdf_ocr.composite_parts`) is looked for whole AND part by part:
+    it may have been placed part by part, and a further print of one member alone is as
+    readable as the list (pr-agent on likhit#150). Each span once.
+    """
+
+    return sorted(
+        {
+            span
+            for kind, value in guided
+            for needle in (value, *(pdf_ocr.composite_parts(kind, value) or ()))
+            for span in pdf_ocr.locate_value(loc, needle, approximate=False)
+        }
+    )
 
 
 def _residue_pass(

@@ -93,6 +93,17 @@ def test_a_short_stray_tail_after_a_wrap_still_glues():
     assert _found(loc, MOBILE) == []
 
 
+def test_a_longer_numbers_wrapped_tail_is_not_a_column():
+    # `98512` / `34567` / `89012`, then text: one 15-digit number, not a column of
+    # 10-digit ones (pr-agent on likhit#150). The next line must be another number
+    # wrapped the same way, line for line.
+    loc = _lines("खाता नं.", MOBILE[:5], MOBILE[5:], "८९०१२", "कमल कमल")
+    assert _found(loc, MOBILE) == []
+    # ...nor a neighbour block of a different shape.
+    loc = _lines("मोबाइल नं.", MOBILE[:5], MOBILE[5:], "८९०१", "२३४५६७", "कमल")
+    assert _found(loc, MOBILE) == []
+
+
 def test_a_long_value_may_wrap_several_times():
     loc = _lines("खाता नं.", ACCOUNT[:5], ACCOUNT[5:10], ACCOUNT[10:14], ACCOUNT[14:])
     assert len(_found(loc, ACCOUNT)) == 1
@@ -324,3 +335,10 @@ def test_the_residue_pass_burns_a_further_print_of_a_value_placed_elsewhere(
     for r in scan_loc.rects[start : start + len(ACCOUNT)]:
         box |= r
     assert _black_share(out, box, 1) > 0.9
+
+
+def test_the_residue_read_looks_for_each_member_of_a_list_too():
+    loc = _lines("राहदानी नं. १२३४५६७ बुझेको")
+    guided = [("PASSPORT-NO", "१२३४५६७, २३४५६७८९")]
+    spans = pdf_module._guided_residue(loc, guided)
+    assert [loc.text[s:e] for s, e in spans] == ["१२३४५६७"]
