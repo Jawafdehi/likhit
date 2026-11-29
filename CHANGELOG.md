@@ -35,7 +35,8 @@ This file starts at 0.1.8. For earlier releases, see the
   numbers wrapped the same way (line for line the same fragment lengths). A digit glued on by the text layer but printed a cell away no longer
   makes a number longer. Passport lists and list words typed without spaces between two
   numbers split into parts; a transcript value spanning a blank line splits into its
-  blocks (blocks under 3 digits dropped).
+  blocks; a value under 3 digits with no address (a row number, a lone list word) is no
+  longer guided -- it could never be placed and held the document forever.
 - **`unplaced_fallback`: transcript surplus** (JAW-167). An unanchored transcript with
   more copies of a value than the document prints no longer holds the document when one
   copy was placed exactly and no read of any page shows any other part of it (never in a

@@ -385,8 +385,8 @@ line for line, another number wrapped the same way (a column of numbers in a nar
 the same fragment lengths, nothing but digits and separators on those lines). A digit the text layer glues on with nothing between
 but the page prints a cell away does not make a number longer. A transcript value that
 spans a blank line (a table row number and the account after it) is split into its
-blocks; a block under 3 digits is dropped (it could never be placed, and identifies
-nobody).
+blocks; a value or block under 3 digits with no address is dropped (it could never be
+placed, and identifies nobody: a row number, a lone list word).
 That is what keeps a published PDF from showing what the published transcript hides; an
 approximate OCR match still gets a box, but never counts as proof. After the save, every
 raster page of the **written** file is OCR'd again and anything the rules still find --

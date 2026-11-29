@@ -199,6 +199,11 @@ def test_a_value_spanning_a_blank_line_is_two_values_and_a_row_number_is_dropped
     assert split_value_blocks([("BANK-ACCOUNT-NO", f"{ACCOUNT}\n \n१२")]) == [
         ("BANK-ACCOUNT-NO", ACCOUNT)
     ]
+    # A value no page could place, and that identifies nobody, is not guided at all.
+    assert split_value_blocks([("PHONE-NO", "र"), ("CITIZENSHIP-NO", "१२")]) == []
+    assert split_value_blocks([("EMAIL", "ann@example.com")]) == [
+        ("EMAIL", "ann@example.com")
+    ]
     # A single line break is not a block boundary.
     assert split_value_blocks([("CITIZENSHIP-NO", "१२३४\n५६")]) == [
         ("CITIZENSHIP-NO", "१२३४\n५६")

@@ -308,23 +308,24 @@ def transcript_removed_values(text: str, mode: RedactionMode) -> list[tuple[str,
 
 
 def split_value_blocks(values: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Each value cut at its blank lines; blocks no page could place are dropped.
+    """Each value cut at its blank lines; values no page could place are dropped.
 
     A blank line is never inside one written value: it ends a paragraph or a table row
     (`१` ⏎⏎ `१२३४…`: a row number and the account after it, removed together by the
     table pass). Kept whole, the pair is a "value" no page prints and the document is
-    held. Each block is its own value of the same kind; a block with fewer than
-    :data:`GUIDED_MIN_DIGITS` digits and no address is dropped -- :func:`locate_value`
-    cannot place one that short (it would hold the document forever), and a row number
-    identifies nobody.
+    held. Each block is its own value of the same kind.
+
+    A value (or block) with fewer than :data:`GUIDED_MIN_DIGITS` digits and no address
+    is dropped: :func:`locate_value` can never place one (it held the document forever),
+    and it identifies nobody -- a row number, or a list word the multi-placeholder split
+    counted as a part (a lone `र` between two phone placeholders, JAW-167).
     """
 
     out: list[tuple[str, str]] = []
     for kind, value in values:
         blocks = [block.strip() for block in re.split(r"\n[ \t]*\n", value)]
         if len(blocks) == 1:
-            out.append((kind, value))
-            continue
+            blocks = [value]
         out += [
             (kind, block)
             for block in blocks
