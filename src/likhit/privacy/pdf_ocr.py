@@ -1058,6 +1058,32 @@ def _print_boxes(loc: Locator, start: int, end: int) -> list[fitz.Rect]:
     return span_rects(Locator(loc.text, loc.rects, ocr=False), start, end)
 
 
+def _one_per_print(loc: Locator, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` (exact matches of ONE value in one read) with every match that is the
+    same physical print as an earlier one dropped.
+
+    Text in the layer is not ink on the page: a double-struck (fake-bold) run, or a
+    producer that draws a string twice, puts one print into the glyph map twice, at
+    the same place. Two matches whose print boxes mostly coincide (at least half the
+    smaller box's area) are one print; two real prints of one value never share ink.
+    """
+
+    def area(rect: fitz.Rect) -> float:
+        return max(rect.width, 0.0) * max(rect.height, 0.0)
+
+    def same(mine: list[fitz.Rect], theirs: list[fitz.Rect]) -> bool:
+        return any(
+            area(r & o) >= 0.5 * min(area(r), area(o)) > 0 for r in mine for o in theirs
+        )
+
+    kept: list[tuple[tuple[int, int], list[fitz.Rect]]] = []
+    for span in spans:
+        where = _print_boxes(loc, *span)
+        if not any(same(where, other) for _span, other in kept):
+            kept.append((span, where))
+    return [span for span, _where in kept]
+
+
 @dataclass
 class GuidedRead:
     """Exact occurrences one read (or a sound combination of reads) shows of a page:
@@ -1139,6 +1165,9 @@ class GuidedNeeds:
             spans = locate_value(loc, self.sample[key][1], approximate=False)
             for s, e in spans:
                 boxes += span_rects(loc, s, e)
+            # Every match is boxed; it COUNTS once per physical print (double-struck
+            # text puts the same print in the glyph layer twice).
+            spans = _one_per_print(loc, spans)
             if key in self.parts:
                 # Nor a second composite inside the print an earlier one took: `A/B`
                 # and `B/C` both match in `A/B/C`, and its one `B` places one of them.
@@ -1187,6 +1216,7 @@ class GuidedNeeds:
             ]
             for s, e in spans:
                 boxes += span_rects(loc, s, e)
+            spans = _one_per_print(loc, spans)
             claimed += spans
             supply[part] = len(spans)
             prints += [(2, part, _print_boxes(loc, s, e)) for s, e in spans]

@@ -281,3 +281,84 @@ def test_a_labelled_preeti_value_with_no_transcript_is_still_burned(
 
     assert report.values_removed >= 1
     assert _black_share(out, value_rect) > 0.9
+
+
+def test_a_preeti_birth_date_label_decodes_in_logical_order_and_its_date_is_burned(
+    tmp_path, blind_ocr
+):
+    # `hGd ldlt` is जन्म मिति only when the word is decoded whole: glyph by glyph the
+    # short i cannot move before its consonant (`िमित`), and the DOB rule misses the label
+    # (CodeRabbit on likhit#149). No transcript: only the rules can find the date.
+    date = "@)$)÷)%÷!@"  # २०४०/०५/१२
+    doc = _preeti_page(f"hGd ldlt {date}")
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert "जन्म मिति २०४०/०५/१२" in text
+    # The date's digits keep their own glyph boxes even though the label reordered.
+    start = text.index("२०४०/०५/१२")
+    raw_text, raw_rects = pdf_module.page_glyph_map(doc[0])
+    raw_start = raw_text.index(date)
+    assert (
+        rects[start : start + len(date)] == raw_rects[raw_start : raw_start + len(date)]
+    )
+    src = tmp_path / "dob.pdf"
+    doc.save(src)
+    value_rect = _keystroke_rect(doc[0], date)
+    out = tmp_path / "out.pdf"
+
+    report = redact_pdf(src, out, mode=RedactionMode.STRICT, ocr=True)
+
+    assert report.values_removed >= 1
+    assert _black_share(out, value_rect) > 0.9
+
+
+def test_a_double_struck_print_counts_once(tmp_path, blind_ocr):
+    # The same keystrokes drawn twice at the same place (fake bold): one print. The
+    # transcript needs two copies, so one stays unplaced (CodeRabbit on likhit#149).
+    doc = _preeti_page(MOBILE_PREETI)
+    page = doc[0]
+    box = _keystroke_rect(page, MOBILE_PREETI)
+    page.insert_text(
+        (box.x0 + 0.3, box.y1 - 3.1), MOBILE_PREETI, fontname="helv", fontsize=11
+    )
+    _rename_base_fonts(doc, "ABCDEF+Times")
+    src = tmp_path / "bold.pdf"
+    doc.save(src)
+
+    report = redact_pdf(
+        src,
+        None,
+        mode=RedactionMode.STRICT,
+        ocr=True,
+        dry_run=True,
+        transcript=TRANSCRIPT + TRANSCRIPT,
+    )
+
+    assert report.guided_placed == 1
+    assert len(report.unplaced) == 1
+
+
+def test_a_preeti_print_outside_the_page_box_does_not_place_the_value(
+    tmp_path, blind_ocr
+):
+    # Glyphs outside the page box are not rendered, so they are not ink a reader sees
+    # and cannot credit the value (CodeRabbit on likhit#149).
+    doc = _preeti_page("g]kfn")
+    doc[0].insert_text((60, 900), MOBILE_PREETI, fontname="helv", fontsize=11)
+    _rename_base_fonts(doc, "ABCDEF+Times")
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert MOBILE not in text
+    src = tmp_path / "off.pdf"
+    doc.save(src)
+
+    report = redact_pdf(
+        src,
+        None,
+        mode=RedactionMode.STRICT,
+        ocr=True,
+        dry_run=True,
+        transcript=TRANSCRIPT,
+    )
+
+    assert report.guided_placed == 0

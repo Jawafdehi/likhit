@@ -363,30 +363,95 @@ def page_glyph_map(
             continue
         for line in block["lines"]:
             for span in line["spans"]:
+                glyphs = [
+                    (char["c"], fitz.Rect(char["bbox"]))
+                    for char in span.get("chars", ())
+                ]
                 decode = None
-                visible = True
                 if decoders is not None:
                     font = str(span.get("font", ""))
                     decode = decoders.get(font) or decoders.get(font.split("+", 1)[-1])
-                    visible = _span_is_visible(span)
-                for char in span.get("chars", ()):
-                    rect = fitz.Rect(char["bbox"])
-                    glyph = char["c"]
-                    if not visible:
-                        out = _UNSEEN_GLYPH
-                    elif decode is None or glyph.isspace():
-                        out = glyph
-                    else:
-                        key = (span.get("font", ""), glyph)
-                        if key not in cache:
-                            cache[key] = decode(glyph)
-                        out = cache[key]
-                    for ch in out:
+                    if not _span_is_visible(span):
+                        glyphs = [(_UNSEEN_GLYPH, rect) for _glyph, rect in glyphs]
+                        decode = None
+                if decode is None:
+                    for glyph, rect in glyphs:
+                        chars.append(glyph)
+                        rects.append(rect)
+                    continue
+                font = str(span.get("font", ""))
+                for token in _legacy_tokens(glyphs):
+                    for ch, rect in _decode_token(token, font, decode, cache):
                         chars.append(ch)
                         rects.append(rect)
             chars.append("\n")
             rects.append(None)
     return "".join(chars), rects
+
+
+#: What a legacy map decodes one key to, one to one and never reordered: the characters
+#: a guided value is made of (digits, and the separators numbers are written with).
+_LEGACY_IN_ORDER = frozenset("0123456789०१२३४५६७८९-–/.,:।|")
+
+
+def _legacy_tokens(
+    glyphs: list[tuple[str, fitz.Rect]],
+) -> list[list[tuple[str, fitz.Rect]]]:
+    """A span's glyphs cut into words and single whitespace glyphs."""
+
+    tokens: list[list[tuple[str, fitz.Rect]]] = []
+    for glyph, rect in glyphs:
+        if glyph.isspace() or not tokens or tokens[-1][0][0].isspace():
+            tokens.append([(glyph, rect)])
+        else:
+            tokens[-1].append((glyph, rect))
+    return tokens
+
+
+def _decode_token(
+    token: list[tuple[str, fitz.Rect]],
+    font: str,
+    decode: Callable[[str], str],
+    cache: dict[tuple[str, str], str],
+) -> list[tuple[str, fitz.Rect]]:
+    """One legacy word decoded WHOLE (so a short i lands after its consonant, `जन्म
+    मिति` and not `जन्म िमित`), each output character with the box of the glyph it came
+    from where that is known exactly.
+
+    When the word decodes glyph by glyph to the same text, every character keeps its own
+    glyph's box. Otherwise the map reordered something: digits and number separators are
+    never reordered, so they are matched, in order, to the glyphs that decode to them;
+    every other character gets the whole word's box (a box over the word, never a
+    smaller one).
+    """
+
+    if token[0][0].isspace():
+        return token
+
+    def decoded(text: str) -> str:
+        if (font, text) not in cache:
+            cache[(font, text)] = decode(text)
+        return cache[(font, text)]
+
+    whole = decoded("".join(glyph for glyph, _rect in token))
+    per = [(decoded(glyph), rect) for glyph, rect in token]
+    if "".join(out for out, _rect in per) == whole:
+        return [(ch, rect) for out, rect in per for ch in out]
+    word = fitz.Rect(token[0][1])
+    for _glyph, rect in token[1:]:
+        word |= rect
+    queue = [
+        (out, rect) for out, rect in per if len(out) == 1 and out in _LEGACY_IN_ORDER
+    ]
+    in_order = [ch for ch in whole if ch in _LEGACY_IN_ORDER]
+    exact = [out for out, _rect in queue] == in_order
+    result: list[tuple[str, fitz.Rect]] = []
+    for ch in whole:
+        if exact and ch in _LEGACY_IN_ORDER:
+            result.append((ch, queue.pop(0)[1]))
+        else:
+            result.append((ch, word))
+    return result
 
 
 #: A span is invisible when it is drawn in this colour or lighter on every channel (0-255)
@@ -468,8 +533,12 @@ def legacy_glyph_map(
 
     text, rects = page_glyph_map(page, decoders=decoders)
     drawn = _glyphs_drawn(page, rects)
+    # A blank draws no ink by definition: it is kept, so words stay apart (labels match
+    # across their spaces); every other character must be drawn.
     chars = [
-        ch if rect is None or drawn.get(_rect_key(rect), False) else _UNSEEN_GLYPH
+        ch
+        if rect is None or ch.isspace() or drawn.get(_rect_key(rect), False)
+        else _UNSEEN_GLYPH
         for ch, rect in zip(text, rects)
     ]
     return "".join(chars), rects
