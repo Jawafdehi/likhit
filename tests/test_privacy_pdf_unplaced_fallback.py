@@ -198,7 +198,7 @@ def test_an_exact_print_already_credited_is_not_credited_again(tmp_path, stub_oc
     twice = f"{CIT_LINE}\n{PLAIN_LINE}\n{CIT_LINE}\n"
     dry = _redact(src, None, dry_run=True, transcript=twice, unplaced_fallback="line")
     assert dry.guided_placed == 1
-    assert [u["fallback"] for u in dry.unplaced] == ["no line matches"]
+    assert [u["fallback"] for u in dry.unplaced] == ["no creditable line match"]
     assert dry.fallback_lines == []
 
 
@@ -217,6 +217,56 @@ def test_a_garbled_copy_beside_an_exact_print_is_still_found(tmp_path, stub_ocr)
     assert report.guided_placed == 1 and len(report.fallback_lines) == 1
     assert _black_share(out, _line_rect(loc, 2)) > 0.9
     assert _black_share(out, _line_rect(loc, 1)) < 0.5
+
+
+def test_relocate_needs_a_whole_address_and_skips_a_quoted_other_one():
+    # The local part alone is a word in prose, not an address.
+    assert relocate_value(_loc("anita attended the hearing"), "anita@example.com") == []
+    # One OCR error in a whole address is still found.
+    assert relocate_value(_loc("mail: anita@exampie.com"), "anita@example.com")
+    # Another required address, quoted on the page, is still that other address.
+    quoted = _loc('mail: "anita@verylongexamplf.com"')
+    other = frozenset({"anita@verylongexamplf.com"})
+    assert relocate_value(quoted, "anita@verylongexample.com", exclude=other) == []
+
+
+def test_relocate_never_joins_two_fields_across_a_word():
+    assert relocate_value(_loc("ना.प्र.नं. 12345 बीच 678901"), "12345678901") == []
+    assert relocate_value(_loc("ना.प्र.नं. 12345-678901"), "12345678901")
+
+
+def test_a_print_placed_exactly_for_one_value_never_credits_another(tmp_path, stub_ocr):
+    # The first read shows `…03` exactly (placing that value); the second read of the
+    # SAME print says `…02`, one edit from the missing `…01`. One print, one value.
+    data, read03 = _scan_read_as([CIT_LINE], ["ALIA, 12-34-56-78903 बुझेको"])
+    _, read02 = _scan_read_as([CIT_LINE], ["ALIA, 12-34-56-78902 बुझेको"])
+    src = tmp_path / "scan.pdf"
+    src.write_bytes(data)
+    stub_ocr(lambda page, n: _read_what_is_visible(page, read02 if n == 2 else read03))
+    both = f"{CIT_LINE}\nना.प्र.नं. १२-३४-५६-७८९०३ बुझेको\n"
+    dry = _redact(src, None, dry_run=True, transcript=both, unplaced_fallback="line")
+    assert dry.guided_placed == 1 and dry.fallback_lines == []
+    assert [u["fallback"] for u in dry.unplaced] == ["no creditable line match"]
+
+
+def test_a_placed_print_does_not_name_the_page_of_a_missing_copy(tmp_path, stub_ocr):
+    # The value is needed twice; page 1 prints it once (placed), page 2 shows nothing
+    # like it. Withholding page 1 would publish wherever the second copy really is.
+    scan, loc = _scan_read_as([CIT_LINE], [EXACT_LINE])
+    plain = _vector_page_doc([PLAIN_LINE])
+    src = tmp_path / "two.pdf"
+    _pages(fitz.open("pdf", scan), plain).save(src)
+    stub_ocr(loc)
+    twice = f"{CIT_LINE}\n{CIT_LINE}\n"
+    dry = _redact(src, None, dry_run=True, transcript=twice, unplaced_fallback="page")
+    assert dry.withheld_pages == []
+    assert [u["fallback"] for u in dry.unplaced] == ["no page shows part of it"]
+
+
+def test_a_band_clipped_off_the_page_is_empty():
+    doc = fitz.open()
+    page = doc.new_page()
+    assert pdf_module._line_band(page, [fitz.Rect(10, 900, 50, 910)]).is_empty
 
 
 def test_relocate_never_takes_another_required_address():
@@ -241,7 +291,7 @@ def test_one_print_near_two_required_values_credits_only_one(tmp_path, stub_ocr)
     both = f"{CIT_LINE}\nना.प्र.नं. १२-३४-५६-७८९०३ बुझेको\n"
     dry = _redact(src, None, dry_run=True, transcript=both, unplaced_fallback="line")
     assert len(dry.fallback_lines) == 1
-    assert [u["fallback"] for u in dry.unplaced] == ["no line matches"]
+    assert [u["fallback"] for u in dry.unplaced] == ["no creditable line match"]
 
 
 def test_two_close_lines_are_two_occurrences(tmp_path, stub_ocr):

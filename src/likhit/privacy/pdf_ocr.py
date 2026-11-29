@@ -1447,7 +1447,7 @@ def _fallback_view(loc: Locator) -> Locator:
 
 def _email_tokens(text: str) -> list[tuple[int, int, str]]:
     return [
-        (m.start(), m.end(), m.group().strip(".,;:()<>[]").lower())
+        (m.start(), m.end(), m.group().strip(".,;:()<>[]{}\"'`“”‘’").lower())
         for m in re.finditer(r"\S+", text)
     ]
 
@@ -1482,9 +1482,12 @@ def relocate_value(
         needle = value.strip().lower()
         tokens = _email_tokens(loc.text)
         others = [(s, e) for s, e, token in tokens if token in exclude]
+        # Exact addresses, and below whole tokens within a few edits -- never the
+        # approximate search's local-part hit, which is a word in prose (`anita`) as
+        # often as an address.
         spans = [
             span
-            for span in locate_value(loc, value, approximate=True)
+            for span in locate_value(loc, value, approximate=False)
             if not overlaps(span, others)
         ]
         cap = max(1, len(needle) // 6)
@@ -1505,7 +1508,7 @@ def relocate_value(
     found = exact + [
         span
         for span in locate_value(rest, value, approximate=True)
-        if not overlaps(span, exact)
+        if not overlaps(span, exact) and _one_written_number(view.text, *span)
     ]
     want = _digits(value)
     spans = []
@@ -1514,6 +1517,19 @@ def relocate_value(
         if number == want or number not in exclude:
             spans.append((s, e))
     return spans
+
+
+def _one_written_number(text: str, start: int, end: int) -> bool:
+    """Whether every gap between the digits of ``text[start:end]`` keeps them in ONE
+    written number (separators, spacing, a line wrap) -- not two fields with a word
+    between them (`12345 बीच 678901`), which the approximate search admits."""
+
+    _stream, index = _digit_stream(text[start:end])
+    for a, b in zip(index, index[1:]):
+        gap = text[start + a + 1 : start + b]
+        if gap and not (_joins_one_value(gap) or _wraps_one_value(gap)):
+            return False
+    return True
 
 
 def _whole_number(text: str, start: int, end: int) -> str:

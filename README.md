@@ -371,30 +371,35 @@ page gets a fresh content stream holding only its render, for the same reason.
 `redact_pdf(..., ocr=True, unplaced_fallback="line"|"page")`; default off, so a value no
 exact match places holds the document as above). With it:
 
-- `line`: the value is looked for again, **fuzzily**, in OCR reads of each page's original
-  render (a vector page also in its glyph map): Devanagari or ASCII digits, any spacing and
+- `line`: the value is looked for again, **fuzzily**, in OCR reads of each raster page's original
+  render (a vector page: in its glyph map, which is what it shows): Devanagari or ASCII digits, any spacing and
   separators between them, `o`/`O`/`l`/`I` read for 0/1, and up to `len // 4` digit edits
   (short values still need their label or ID column; an address within `len // 6` edits).
   A window whose digits are exactly ANOTHER removed value is that value's print and is
   skipped. The **whole line** it sits on is blacked out, full page width; a vector page with
   such a line becomes a burned render (no text layer). Each distinct line places one
-  occurrence -- never the line of a print placement already credited (that would count one
-  print twice while the missing copy stays visible). What is still short holds the
-  document.
+  occurrence. The whole line is burned, but each distinct PRINT credits at most one
+  occurrence: never a print already placed exactly (of any value), nor one already
+  credited to another value -- that would count one print twice while the missing copy
+  stays visible. A garbled copy on the same line as an exact print is its own print and
+  can be credited. Digits joined across a word (`12345 बीच 678901`) are two fields, not a
+  match, and an address needs a whole token within the edit budget (never its local part
+  alone). What is still short holds the document.
 - `page`: `line` first; a value still short has its **page replaced by a placeholder**
   ("यो पृष्ठ रोकिएको छ: व्यक्तिगत विवरण / Page withheld: contains personal data", an image,
   no text layer; the page's annotations, form fields and links go too). For a value whose
   page is unknown (a transcript without anchors) the rule is: withhold **every page that
   shows part of it** -- a long number sharing half its digits (at least 4) in a row with one
   written number on the page, a short one equal to a written number, an address sharing its
-  local part within one edit -- and if **no** page does, the document stays held: a known
+  local part within one edit, all on what no placed or credited print already accounts
+  for -- and if **no** page does, the document stays held: a known
   value is never published on a page nobody could find. A document whose every non-blank
   page would be withheld is held too, and a value of a blank page (a transcript that is not
   this PDF's) always holds.
 
 The journal lists `fallback_lines` and `withheld_pages` (kind and masked shape, never the
 value), and each `unplaced` row that still holds says why in `fallback` (`no line matches`,
-`no page shows part of it`, `every page would be withheld`, `blank page`). Every page the fallback changes is a raster page afterwards, so the post-save OCR
+`no creditable line match`, `no page shows part of it`, `every page would be withheld`, `blank page`). Every page the fallback changes is a raster page afterwards, so the post-save OCR
 residue loop and the verification of the written file gate the result exactly as before.
 
 Measured on 23 archive PDFs (439 pages: AG charge sheets, CIAA press releases, OAG reports;
