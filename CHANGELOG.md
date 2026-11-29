@@ -13,6 +13,20 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Added
 
+- **`redact_pdf`: numbers split over lines or table cells are placed** (JAW-167). An exact
+  guided value of 6+ digits may be printed in fragments -- bare line breaks, a wide blank
+  run, a table-cell boundary measured on the glyph boxes (0.8 glyph heights on one row) --
+  once for 6-7 digits, up to `n // 4` times from 8, in Devanagari, ASCII or mixed digits;
+  it must still stand alone, except beside another cell's number or in a column of
+  wrapped numbers. A digit glued on by the text layer but printed a cell away no longer
+  makes a number longer. Passport lists and list words typed without spaces between two
+  numbers split into parts; a transcript value spanning a blank line splits into its
+  blocks (blocks under 3 digits dropped).
+- **`unplaced_fallback`: transcript surplus** (JAW-167). An unanchored transcript with
+  more copies of a value than the document prints no longer holds the document when one
+  copy was placed exactly and no read of any page shows any other part of it (never in a
+  document with a legacy-font page). Journalled as `transcript_surplus`.
+
 - **`redact_pdf(..., unplaced_fallback="line"|"page")` / `likhit-redact pdf
   --unplaced-fallback`** (JAW-167; needs `ocr=True`, default off). Instead of holding a
   document for a transcript value no exact match placed: `line` re-locates it fuzzily in
