@@ -384,6 +384,36 @@ def test_page_fallback_withholds_a_page_showing_part_of_one_list_member_too(
     assert dry.withheld_pages == [2, 3]
 
 
+def test_every_list_form_of_one_match_key_is_checked_before_a_surplus(
+    tmp_path, stub_ocr, monkeypatch
+):
+    # Two list forms with the same digits (one match key), split differently:
+    # `A र B` and `A[:7] र A[7:]B`. A page shows seven digits of the second form's
+    # member that straddle the first form's boundary -- too short for either of the
+    # first form's members or its whole. Checking only one representative published
+    # it (pr-agent on likhit#150); every form is checked, and the value stays held.
+    first = ("PHONE-NO", f"{MOBILE} र {OTHER_MOBILE}")
+    second = ("PHONE-NO", f"{MOBILE[:7]} र {MOBILE[7:]}{OTHER_MOBILE}")
+    assert pdf_ocr.match_key(first[1]) == pdf_ocr.match_key(second[1])
+    values = [first, second, ("PHONE-NO", MOBILE), ("PHONE-NO", OTHER_MOBILE)]
+    monkeypatch.setattr(pdf_ocr, "transcript_removed_values", lambda *_a: values)
+    pair = f"सम्पर्क नं. {MOBILE} र {OTHER_MOBILE} बुझेको"
+    straddle, straddle_loc = _scan_of([f"कमल कमल {MOBILE[7:]}{OTHER_MOBILE[:4]}"])
+    doc = _pages(_vector_page_doc([PLAIN_LINE, pair]), fitz.open("pdf", straddle))
+    src = tmp_path / "forms.pdf"
+    doc.save(src)
+    vector = Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True)
+
+    def read(page, _calls):
+        return vector if page.number == 0 else straddle_loc
+
+    stub_ocr(read)
+    dry = _redact(src, None, dry_run=True, transcript="x\n", unplaced_fallback="page")
+
+    assert dry.transcript_surplus == []
+    assert dry.unplaced
+
+
 def test_the_residue_pass_looks_for_every_list_form_with_the_same_digits():
     # `111…; 222…` and `111…1; 22…` share their digits (one match key) but not their
     # members: both forms are kept for the residue read (CodeRabbit on likhit#150).

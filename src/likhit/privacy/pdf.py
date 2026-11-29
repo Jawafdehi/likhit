@@ -1628,10 +1628,24 @@ def _apply_unplaced_fallback(
         # (page, key) -> occurrences still short, and a sample (kind, value).
         short: Counter[tuple[int | None, str]] = Counter()
         sample: dict[tuple[int | None, str], tuple[str, str]] = {}
+        forms: dict[tuple[int | None, str], dict[tuple[str, str], None]] = {}
         for page_number, kind, value, _ok in pending:
             group = (page_number, pdf_ocr.match_key(value))
             short[group] += 1
             sample.setdefault(group, (kind, value))
+            # Every distinct form: two lists with the same digits (one match key) can
+            # split them into different members, and each form's members are checked.
+            forms.setdefault(group, {})[(kind, value)] = None
+        # ``pending`` carries one sample per match key; take the other forms from the
+        # transcript itself.
+        for page_number, key in forms:
+            for kind, value in (
+                guidance.values
+                if page_number is None
+                else guidance.values_for(page_number)
+            ):
+                if pdf_ocr.match_key(value) == key:
+                    forms[(page_number, key)][(kind, value)] = None
         # The occurrences each group was short before any line fallback credited one:
         # with the exact placements, the transcript's own count (for the journal).
         wanted = Counter(short)
@@ -1736,10 +1750,16 @@ def _apply_unplaced_fallback(
             # A list value (`A र B`) counts as printed when each of its members is:
             # the page's one `A र B` may be credited to standalone `A` and `B` the
             # transcript also has, and every such print is burned all the same.
-            parts = pdf_ocr.composite_parts(kind, value) or ()
-            printed = guidance.placed[_key] > 0 or bool(
-                parts
-                and all(guidance.placed[pdf_ocr.match_key(part)] > 0 for part in parts)
+            # Each distinct form of the group with its members (pr-agent on #150: one
+            # representative let a member only another form has slip through).
+            shapes = [
+                (v, tuple(pdf_ocr.composite_parts(k, v) or ())) for k, v in forms[group]
+            ]
+            parts = tuple(dict.fromkeys(p for _v, ps in shapes for p in ps))
+            needles = tuple(dict.fromkeys((value, *(v for v, _ps in shapes), *parts)))
+            printed = guidance.placed[_key] > 0 or all(
+                ps and all(guidance.placed[pdf_ocr.match_key(p)] > 0 for p in ps)
+                for _v, ps in shapes
             )
             if (
                 page_number is None
@@ -1752,7 +1772,7 @@ def _apply_unplaced_fallback(
                     # Each list member too: a page showing part of ONE member does not
                     # share a long enough run with the joined digits of the whole list
                     # (CodeRabbit on likhit#150).
-                    for shown_value in (value, *parts)
+                    for shown_value in needles
                 )
             ):
                 # Every copy the document prints is placed and burned, and nothing on
@@ -1791,10 +1811,11 @@ def _apply_unplaced_fallback(
                                 for loc in (*locators(n), *pixel_reads(n))
                             )
                         }
-                        for needle in dict.fromkeys((value, *parts))
+                        for needle in needles
                     }
-                    settled = bool(shows[value]) or bool(
-                        parts and all(shows[part] for part in parts)
+                    settled = all(
+                        shows[v] or (ps and all(shows[p] for p in ps))
+                        for v, ps in shapes
                     )
                     shown = set().union(*shows.values()) if settled else set()
                 if shown:
