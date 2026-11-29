@@ -1,0 +1,290 @@
+"""Personal numbers printed split over lines or table cells, and transcripts that repeat a
+value more often than the document prints it (JAW-167 group C).
+
+``locate_value`` places an exact value whose digit groups the page splits over lines or
+table cells (whitespace, a line break, a cell gap -- Devanagari, Latin or mixed digits);
+``redact_pdf(unplaced_fallback=...)`` no longer holds a document only because its
+unanchored transcript has more copies of a value than the document prints, when every
+printed copy is burned and nothing else on any page shows it.
+
+All values are synthetic (the repo is public).
+"""
+
+# ruff: noqa: F811 - pytest injects the imported `stub_ocr` fixture by parameter name
+
+from __future__ import annotations
+
+import fitz
+import pytest
+
+from likhit.privacy import RedactionMode, redact_pdf
+from likhit.privacy import pdf as pdf_module
+from likhit.privacy import pdf_ocr
+from likhit.privacy.pdf_ocr import (
+    GuidedNeeds,
+    Locator,
+    composite_parts,
+    locate_value,
+    split_value_blocks,
+    transcript_removed_values,
+)
+from tests.test_privacy_pdf_ocr import (
+    PLAIN_LINE,
+    _black_share,
+    _pages,
+    _scan_of,
+    _vector_page_doc,
+)
+from tests.test_privacy_pdf_ocr import stub_ocr  # noqa: F401 - the fixture
+
+MOBILE = "९८५१२३४५६७"
+OTHER_MOBILE = "९८४१७६५४३२"
+ACCOUNT = "०१२३४५६७८९०१२३४५"  # 17 digits
+H = 10.0  # glyph height of the synthetic locators
+W = 6.0  # glyph advance
+
+
+def _rows(*rows: list[tuple[float, str]]) -> Locator:
+    """A glyph map: each row is ``[(x, text), ...]`` -- cells of ONE printed row; every
+    cell is its own text line (as a PDF's text layer puts table cells), in order."""
+
+    text: list[str] = []
+    rects: list = []
+    for n, row in enumerate(rows):
+        y = 100 + n * 2 * H
+        for x, cell in row:
+            for k, ch in enumerate(cell):
+                text.append(ch)
+                rects.append(fitz.Rect(x + k * W, y, x + (k + 1) * W, y + H))
+            text.append("\n")
+            rects.append(None)
+    return Locator("".join(text), rects, ocr=False)
+
+
+def _lines(*lines: str) -> Locator:
+    return _rows(*[[(72.0, line)] for line in lines])
+
+
+def _found(loc: Locator, value: str) -> list[str]:
+    return [loc.text[s:e] for s, e in locate_value(loc, value, approximate=False)]
+
+
+# ------------------------------------------------------------------- split over lines
+def test_a_column_of_numbers_each_wrapped_once_places_every_one():
+    # A narrow table cell: every mobile wraps 5 + 5, and the line before and after each
+    # one is another number's fragment, not this one's.
+    loc = _lines(
+        "मोबाइल नं.",
+        MOBILE[:5],
+        MOBILE[5:],
+        OTHER_MOBILE[:5],
+        OTHER_MOBILE[5:],
+        MOBILE[:5],
+        MOBILE[5:],
+    )
+    assert len(_found(loc, MOBILE)) == 2
+    assert len(_found(loc, OTHER_MOBILE)) == 1
+
+
+def test_a_short_stray_tail_after_a_wrap_still_glues():
+    # `98512` / `34567` / `7`: the next line is a one-digit tail -- an 11-digit number.
+    loc = _lines("मोबाइल नं.", MOBILE[:5], MOBILE[5:], "७", "कमल कमल")
+    assert _found(loc, MOBILE) == []
+
+
+def test_a_long_value_may_wrap_several_times():
+    loc = _lines("खाता नं.", ACCOUNT[:5], ACCOUNT[5:10], ACCOUNT[10:14], ACCOUNT[14:])
+    assert len(_found(loc, ACCOUNT)) == 1
+
+
+def test_a_seven_digit_value_still_wraps_only_once():
+    value = "१२३४५६७"
+    loc = _lines("राहदानी नं.", value[:3], value[3:5], value[5:], "कमल")
+    assert _found(loc, value) == []
+
+
+def test_mixed_latin_and_devanagari_digits_split_over_lines():
+    loc = _lines("Mobile no.", "98512", "३४५६७", "कमल")
+    assert len(_found(loc, MOBILE)) == 1
+
+
+def test_a_wrap_through_words_is_still_two_fields():
+    loc = _lines(f"रकम {MOBILE[:5]} कमल", f"कमल {MOBILE[5:]} बुझेको")
+    assert _found(loc, MOBILE) == []
+
+
+# -------------------------------------------------------------------- split over cells
+def test_a_number_split_over_two_cells_of_one_row():
+    # Two cells of one printed row; the text layer puts a line break between them.
+    loc = _rows([(72.0, "मोबाइल"), (150.0, MOBILE[:5]), (200.0, MOBILE[5:])])
+    assert len(_found(loc, MOBILE)) == 1
+
+
+def test_a_wide_blank_run_on_one_line_is_a_cell_gap():
+    loc = _lines(f"मोबाइल नं. {MOBILE[:5]}       {MOBILE[5:]}")
+    assert len(_found(loc, MOBILE)) == 1
+
+
+def test_a_digit_glued_on_by_the_text_layer_but_a_cell_away_is_not_this_number():
+    # Row: S.N. "३" in its own cell, then the mobile -- and the text layer runs them
+    # together with nothing between. The page prints them two glyph heights apart.
+    loc = _rows([(72.0, "३"), (72.0 + W + 2 * H, MOBILE)])
+    flat = Locator(loc.text.replace("\n", "", 1), loc.rects[:1] + loc.rects[2:], False)
+    assert flat.text.startswith("३" + MOBILE)
+    assert len(_found(flat, MOBILE)) == 1
+
+
+def test_a_digit_glued_on_and_printed_beside_it_is_a_longer_number():
+    loc = _lines("३" + MOBILE)
+    assert _found(loc, MOBILE) == []
+
+
+def test_a_neighbour_number_in_the_next_cell_does_not_glue_a_wrapped_value():
+    # The mobile wraps in its cell; the cell to its right on the same row starts with a
+    # digit (a different column).
+    loc = _rows(
+        [(72.0, MOBILE[:5])],
+        [(72.0, MOBILE[5:]), (72.0 + 6 * W + H, "१२३४")],
+    )
+    assert len(_found(loc, MOBILE)) == 1
+
+
+def test_short_values_never_split():
+    loc = _lines("ना.प्र.नं. १२", "३४५")
+    assert _found(loc, "१२३४५") == []
+
+
+# ------------------------------------------------------------------------- composites
+def test_a_list_of_passports_is_placed_part_by_part():
+    value = "१२३४५६७, २३४५६७८९ र ३४५६७८९०"
+    assert composite_parts("PASSPORT-NO", value) == [
+        "१२३४५६७",
+        "२३४५६७८९",
+        "३४५६७८९०",
+    ]
+    loc = _lines("राहदानी नं. १२३४५६७, २३४५६७८९", "र ३४५६७८९० बुझेको")
+    placed = pdf_ocr.place_guided_values([("PASSPORT-NO", value)], [loc])
+    assert placed.placed == 1 and placed.unplaced == []
+
+
+def test_a_passport_is_never_cut_into_fragments():
+    assert composite_parts("PASSPORT-NO", "१२३, ४५६७") is None
+    assert composite_parts("PASSPORT-NO", "१२३४५६७") is None
+
+
+def test_two_phones_joined_by_a_list_word_with_no_spaces():
+    value = "०१-४४१२३४५र०१-५५१२३४५"
+    assert composite_parts("PHONE-NO", value) == ["०१-४४१२३४५", "०१-५५१२३४५"]
+    # A word that only contains र is not cut.
+    assert composite_parts("PHONE-NO", "९८५१२३४५६७ नगर") is None
+
+
+# --------------------------------------------------------------- transcript blocks
+def test_a_value_spanning_a_blank_line_is_two_values_and_a_row_number_is_dropped():
+    assert split_value_blocks([("BANK-ACCOUNT-NO", f"१\n\n{ACCOUNT}")]) == [
+        ("BANK-ACCOUNT-NO", ACCOUNT)
+    ]
+    assert split_value_blocks([("BANK-ACCOUNT-NO", f"{ACCOUNT}\n \n१२")]) == [
+        ("BANK-ACCOUNT-NO", ACCOUNT)
+    ]
+    # A single line break is not a block boundary.
+    assert split_value_blocks([("CITIZENSHIP-NO", "१२३४\n५६")]) == [
+        ("CITIZENSHIP-NO", "१२३४\n५६")
+    ]
+
+
+def test_transcript_values_keep_whole_values_whole():
+    text = f"सम्पर्क नं. {MOBILE} बुझेको\n"
+    assert transcript_removed_values(text, RedactionMode.STRICT) == [
+        ("PHONE-NO", MOBILE)
+    ]
+    needs = GuidedNeeds.of([("PHONE-NO", MOBILE)])
+    assert needs.needed[pdf_ocr.match_key(MOBILE)] == 1
+
+
+# ------------------------------------------------------------- transcript surplus
+MOBILE_LINE = f"सम्पर्क नं. {MOBILE}"
+TWICE = f"{MOBILE_LINE}\n{PLAIN_LINE}\n{MOBILE_LINE}\n"
+
+
+def _redact(src, out, **kwargs):
+    return redact_pdf(src, out, mode=RedactionMode.STRICT, ocr=True, **kwargs)
+
+
+@pytest.mark.parametrize("level", ["line", "page"])
+def test_a_transcript_with_more_copies_than_the_document_prints_is_not_held(
+    tmp_path, stub_ocr, level
+):
+    doc = _vector_page_doc([PLAIN_LINE, MOBILE_LINE, PLAIN_LINE])
+    src = tmp_path / "once.pdf"
+    doc.save(src)
+    glyphs = pdf_module.page_glyph_map(doc[0])
+    stub_ocr(Locator(*glyphs, ocr=True))
+    out = tmp_path / "out.pdf"
+
+    report = _redact(src, out, transcript=TWICE, unplaced_fallback=level)
+
+    assert report.unplaced == []
+    assert report.withheld_pages == []
+    assert report.transcript_surplus == [
+        {"kind": "PHONE-NO", "shape": "##########", "placed": 1, "transcript": 2}
+    ]
+    assert MOBILE not in repr(report.as_dict())
+    loc = Locator(*glyphs, ocr=False)
+    start = loc.text.index(MOBILE)
+    box = fitz.Rect(loc.rects[start])
+    for r in loc.rects[start : start + len(MOBILE)]:
+        box |= r
+    assert _black_share(out, box) > 0.9
+
+
+def test_a_surplus_is_not_assumed_when_another_page_shows_part_of_the_value(
+    tmp_path, stub_ocr
+):
+    # The second copy is printed garbled on a scan (half its digits readable): that page
+    # is withheld, as before -- the surplus rule does not swallow it.
+    partial = f"सम्पर्क नं. {MOBILE[:6]}0000"
+    scan, scan_loc = _scan_of([partial])
+    doc = _pages(_vector_page_doc([MOBILE_LINE, PLAIN_LINE]), fitz.open("pdf", scan))
+    src = tmp_path / "two.pdf"
+    doc.save(src)
+    vector = Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True)
+
+    def read(page, _calls):
+        return vector if page.number == 0 else scan_loc
+
+    stub_ocr(read)
+    dry = _redact(src, None, dry_run=True, transcript=TWICE, unplaced_fallback="page")
+
+    assert dry.transcript_surplus == []
+    assert dry.withheld_pages == [2]
+
+
+def test_a_value_the_document_never_prints_is_still_held(tmp_path, stub_ocr):
+    doc = _vector_page_doc([PLAIN_LINE])
+    src = tmp_path / "none.pdf"
+    doc.save(src)
+    stub_ocr(Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True))
+    dry = _redact(src, None, dry_run=True, transcript=TWICE, unplaced_fallback="page")
+
+    assert dry.transcript_surplus == []
+    assert [u["fallback"] for u in dry.unplaced] == ["no page shows part of it"] * 2
+
+
+def test_a_surplus_is_never_assumed_in_a_document_with_a_legacy_font_page(
+    tmp_path, stub_ocr
+):
+    # OCR cannot read a Preeti page's digits, so "no read shows it" is no evidence there.
+    doc = _vector_page_doc([MOBILE_LINE, PLAIN_LINE])
+    legacy = fitz.open()
+    legacy.new_page().insert_text((72, 90), ";Dks{ g+= (*%!@#$%^&", fontname="helv")
+    doc = _pages(doc, legacy)
+    src = tmp_path / "legacy.pdf"
+    doc.save(src)
+    vector = Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True)
+    blank = Locator("कमल\n", [fitz.Rect(0, 0, 5, 5)] * 3 + [None], ocr=True)
+    stub_ocr(lambda page, _calls: vector if page.number == 0 else blank)
+    dry = _redact(src, None, dry_run=True, transcript=TWICE, unplaced_fallback="line")
+
+    assert dry.transcript_surplus == []
+    assert len(dry.unplaced) == 1

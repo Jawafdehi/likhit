@@ -400,6 +400,20 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf_ocr.py",
+        "CELL_GAP_HEIGHTS",
+    ): (
+        0.8,
+        "two glyphs on one printed row this many glyph heights apart are in two table cells, whatever the text layer puts between them: on the JAW-167 group C court orders (probe_split2.py, shapes only) the gap across a separator inside one value or list ('/', ', ') measured 0.3-0.7 heights, while a digit in the next cell of the same row sat 1.0-13 heights away",
+    ),
+    (
+        "likhit/privacy/pdf_ocr.py",
+        "SPLIT_MANY_MIN_DIGITS",
+    ): (
+        8,
+        "fewest digits before a value may be split over lines or cells more than once (then up to n // 4 splits): eight digits spelled exactly, in order, across three or more fragments is not a coincidence, while a 6-7 digit value keeps the single wrap it had (JAW-167 group C: 16-17 digit accounts and 10-digit mobiles in narrow table cells)",
+    ),
+    (
+        "likhit/privacy/pdf_ocr.py",
         "MAX_SEPARATOR_RUN",
     ): (
         3,

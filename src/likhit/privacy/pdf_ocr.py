@@ -297,7 +297,33 @@ def transcript_removed_values(text: str, mode: RedactionMode) -> list[tuple[str,
                 values.extend(zip(kinds, parts))
                 continue
         values.append((kinds[0], value))
-    return values
+    return split_value_blocks(values)
+
+
+def split_value_blocks(values: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Each value cut at its blank lines; blocks no page could place are dropped.
+
+    A blank line is never inside one written value: it ends a paragraph or a table row
+    (`१` ⏎⏎ `१२३४…`: a row number and the account after it, removed together by the
+    table pass). Kept whole, the pair is a "value" no page prints and the document is
+    held. Each block is its own value of the same kind; a block with fewer than
+    :data:`GUIDED_MIN_DIGITS` digits and no address is dropped -- :func:`locate_value`
+    cannot place one that short (it would hold the document forever), and a row number
+    identifies nobody.
+    """
+
+    out: list[tuple[str, str]] = []
+    for kind, value in values:
+        blocks = [block.strip() for block in re.split(r"\n[ \t]*\n", value)]
+        if len(blocks) == 1:
+            out.append((kind, value))
+            continue
+        out += [
+            (kind, block)
+            for block in blocks
+            if "@" in block or len(_digits(block)) >= GUIDED_MIN_DIGITS
+        ]
+    return out
 
 
 #: The longest matches of one range, grouped by their text: ``text -> (sorted starts in
@@ -673,11 +699,80 @@ def _wraps_one_value(gap: str) -> bool:
 
     Weaker evidence than :func:`_joins_one_value` -- digits ending one line and digits
     starting the next can be two fields -- so :func:`locate_value` accepts it only for a
-    long value, at most once per match, where the two lines' digits must still spell the
-    whole value exactly and stand alone (no digit before or after).
+    long value, a few times per match (:func:`_split_allowance`), where the lines' digits
+    must still spell the whole value exactly and stand alone (no digit before or after).
     """
 
     return gap.count("\n") == 1 and len(gap) <= 8 and bool(_BARE_WRAP.fullmatch(gap))
+
+
+#: A table cell gap on ONE printed line: a run of blanks wider than a separator run
+#: (``९८५१२    ३४५६७``, a number split over two cells of a row).
+_CELL_SPACES = re.compile(r"[ \t]{%d,12}" % (MAX_SEPARATOR_RUN + 1))
+
+#: Two glyphs this many glyph heights apart, or more, on one printed row are in two table
+#: cells, even when the text layer puts nothing (or only a line break) between them.
+CELL_GAP_HEIGHTS = 0.8
+
+#: Fewest digits a value must have before its digit groups may be split over lines or
+#: cells more than once. Eight digits spelled exactly across three or more fragments is
+#: not a coincidence; a six- or seven-digit value gets one split, as before.
+SPLIT_MANY_MIN_DIGITS = 8
+
+
+def _split_allowance(n: int) -> int:
+    """How many line/cell splits a value of ``n`` digits may be printed with."""
+
+    if n < GUIDED_SHORT_VALUE_DIGITS:
+        return 0
+    if n < SPLIT_MANY_MIN_DIGITS:
+        return 1
+    return n // 4
+
+
+def _glyph_row_gap(loc: Locator, i: int, j: int) -> float | None:
+    """Glyph ``j`` relative to glyph ``i``: the horizontal gap in glyph heights when both
+    sit on ONE printed row (centres within half a height), else ``None``."""
+
+    a, b = loc.rects[i], loc.rects[j]
+    if a is None or b is None:
+        return None
+    height = max(a.height, b.height, 1e-6)
+    if abs((a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2) > height / 2:
+        return None
+    return (b.x0 - a.x1) / height
+
+
+def _cell_boundary(loc: Locator, i: int, j: int) -> bool:
+    """Digits ``i`` < ``j`` sit in two cells of one table row: the same printed row, a
+    cell-sized blank between them, whatever the text layer puts between them."""
+
+    gap = _glyph_row_gap(loc, i, j)
+    return gap is not None and gap >= CELL_GAP_HEIGHTS
+
+
+def _splits_one_value(loc: Locator, i: int, j: int) -> bool:
+    """Whether the gap between digits ``i`` < ``j`` may split ONE value over lines or cells:
+    a bare wrap, a wide blank run on one line, or a cell boundary with nothing but
+    whitespace in the text layer between them."""
+
+    gap = loc.text[i + 1 : j]
+    if _wraps_one_value(gap) or _CELL_SPACES.fullmatch(gap):
+        return True
+    return gap.strip() == "" and gap.count("\n") <= 2 and _cell_boundary(loc, i, j)
+
+
+def _neighbour_line_run(text: str, at: int) -> int:
+    """Digits on the line holding ``text[at]`` (a neighbouring digit), when that line is
+    nothing but a number fragment: only digits and separators on it. 0 when the line
+    carries anything else (a label, a word): then it is not a column of numbers."""
+
+    line_start = text.rfind("\n", 0, at) + 1
+    line_end = text.find("\n", at)
+    line = text[line_start : len(text) if line_end < 0 else line_end]
+    if not line.strip() or not _SEPARATORS.fullmatch(re.sub(r"[0-9०-९]", "", line)):
+        return 0
+    return len(_digits(line))
 
 
 def _email_pattern(needle: str) -> str:
@@ -769,11 +864,15 @@ def locate_value(
     def whole_run(a: int, b: int) -> bool:
         # Not a slice of a longer number: `9851234567` inside `009851234567` (an account)
         # is not the phone, and crediting it would leave the real, garbled phone unplaced
-        # but counted.
+        # but counted. A digit the text layer glues on with nothing between, but that
+        # the page prints a cell away (a table row whose cells carry no separator), is
+        # the next cell's, not this number's.
         start, end = index[a], index[b - 1] + 1
         before = loc.text[start - 1 : start].translate(_TO_ASCII_DIGITS)
         after = loc.text[end : end + 1].translate(_TO_ASCII_DIGITS)
-        return not before.isdigit() and not after.isdigit()
+        if before.isdigit() and not _cell_boundary(loc, start - 1, start):
+            return False
+        return not (after.isdigit() and not _cell_boundary(loc, end - 1, end))
 
     def one_value(a: int, b: int) -> bool:
         # 🛑 An EXACT match must be one written value: between its digits only the
@@ -783,33 +882,56 @@ def locate_value(
         # A bare line wrap (`98000` / `00001`, nothing printed at the break) is weaker
         # evidence than a printed separator: accepted once per match, and only for a
         # long value, whose exact digits two unrelated fields will not spell by chance.
-        wraps = 0
+        # The same goes for a value split over lines or table cells (`98000` / `00001`,
+        # `९८५१२` | `३४५६७`): up to `_split_allowance` splits, and only for a long value.
+        splits: list[int] = []
+        allowance = _split_allowance(n)
         for i in range(a, b - 1):
             gap = loc.text[index[i] + 1 : index[i + 1]]
             if _joins_one_value(gap):
                 continue
-            if n < GUIDED_SHORT_VALUE_DIGITS or wraps or not _wraps_one_value(gap):
+            if len(splits) >= allowance or not _splits_one_value(
+                loc, index[i], index[i + 1]
+            ):
                 return False
-            wraps += 1
-        return not wraps or stands_alone(a, b)
+            splits.append(i)
+        return not splits or stands_alone(a, b, splits)
 
-    def stands_alone(a: int, b: int) -> bool:
-        # A match through a bare wrap is weak evidence, so it must not be glued to
+    def stands_alone(a: int, b: int, splits: list[int]) -> bool:
+        # A match through a split is weak evidence, so it must not be glued to
         # another digit at either end either: not by another bare wrap (`98512` /
         # `34567` / `7`), nor by any joining gap (`9-` / `98512` / `34567`,
         # `12- 98512` / `34567`, `9 98512` / `34567`) -- except a list's delimiter,
-        # a comma or semicolon with or without spaces (`…, 98…`, `…,98…`).
-        for gap in (
-            loc.text[index[a - 1] + 1 : index[a]] if a > 0 else None,
-            loc.text[index[b - 1] + 1 : index[b]] if b < len(index) else None,
-        ):
-            if gap is None:
-                continue
-            if _wraps_one_value(gap):  # `98000` / `00001` / `7`: a longer number
-                return False
+        # a comma or semicolon with or without spaces (`…, 98…`, `…,98…`), or a
+        # neighbour in another cell of the same printed row.
+        #
+        # One exception for a wrap: a COLUMN of numbers each wrapped the same way
+        # (`98512` / `34567` / `98412` / `34567`, a narrow table cell). There the
+        # neighbouring lines are whole fragments of other numbers, each at least as
+        # long as this value's shortest fragment; a stray tail (`98512` / `34567` /
+        # `7`) is shorter, and still glues.
+        starts = [a] + [i + 1 for i in splits]
+        ends = [*splits, b - 1]
+        shortest = min(hi - lo + 1 for lo, hi in zip(starts, ends))
+        neighbours = []
+        if a > 0:
+            neighbours.append((index[a - 1], index[a]))
+        if b < len(index):
+            neighbours.append((index[b - 1], index[b]))
+        for left, right in neighbours:
+            gap = loc.text[left + 1 : right]
+            far = left if left < index[a] else right
+            if _cell_boundary(loc, left, right):
+                continue  # the neighbour is in another cell of this row
             marks = gap.replace(" ", "").replace("\t", "")
             if marks and "\n" not in marks and set(marks) <= {",", ";"}:
                 continue  # a list delimiter ends the value
+            if _wraps_one_value(gap):
+                # `98000` / `00001` / `7`: a longer number -- unless the neighbour is a
+                # whole line's fragment of another number in a column.
+                if _neighbour_line_run(loc.text, far) >= shortest:
+                    continue
+                return False
             if _joins_one_value(gap):
                 return False
         return True
@@ -954,7 +1076,11 @@ _COMPOSITE_CONNECTORS = frozenset({"वा", "र", "तथा", "एवं", "a
 #: Separators that always end one value of a list: slash, comma, semicolon, danda, a
 #: table bar, or a connector word between spaces.
 _COMPOSITE_STRONG_SPLIT = re.compile(
-    r"\s*[/,;।॥|]+\s*|\s+(?:वा|र|तथा|एवं|and|or|&)\s+", re.I
+    r"\s*[/,;।॥|]+\s*|\s+(?:वा|र|तथा|एवं|and|or|&)\s+"
+    # A Nepali list word typed with no spaces between two numbers (`…४५६७र०१-…`):
+    # only between digits, so it never cuts a word.
+    r"|(?<=[0-9०-९])\s*(?:वा|र|तथा|एवं)\s*(?=[0-9०-९])",
+    re.I,
 )
 _COMPOSITE_ANY_SPLIT = re.compile(r"[/,;।॥|\s]+")
 _COMPOSITE_HYPHEN_SPLIT = re.compile(r"\s*[-–]\s*")
@@ -988,11 +1114,24 @@ def _composite_email_part(part: str) -> bool:
     return bool(_COMPOSITE_EMAIL.fullmatch(part))
 
 
+#: A whole passport number: an optional one- or two-letter series and 6-10 digits.
+_COMPOSITE_PASSPORT = re.compile(r"[A-Za-z]{0,2}\s?[0-9०-९]{6,10}")
+
+
+def _composite_passport_part(part: str) -> bool:
+    """A whole passport number (Nepal's are 7-8 digits, with or without a series
+    letter); never a fragment, which has no spaces or separators inside it to cut at."""
+
+    return bool(_COMPOSITE_PASSPORT.fullmatch(part))
+
+
 #: Two bank accounts are told apart only by a list word or a comma (`… र …`, `…, …`):
 #: a slash, a space or a hyphen can sit inside ONE account (`१२३४५६७८९ / ९८७६५४३२१` may
 #: be one number written in two groups), and no shape check can tell the two apart.
 _COMPOSITE_ACCOUNT_SPLIT = re.compile(
-    r"\s*[,;]\s*|\s+(?:वा|र|तथा|एवं|and|or|&)\s+", re.I
+    r"\s*[,;]\s*|\s+(?:वा|र|तथा|एवं|and|or|&)\s+"
+    r"|(?<=[0-9०-९])\s*(?:वा|र|तथा|एवं)\s*(?=[0-9०-९])",
+    re.I,
 )
 
 #: Kind -> (shape every part must have, the separators tried in turn). A phone number
@@ -1009,6 +1148,9 @@ _COMPOSITE_KINDS: dict[str, tuple[Callable[[str], bool], tuple[re.Pattern, ...]]
     ),
     "BANK-ACCOUNT-NO": (_composite_account_part, (_COMPOSITE_ACCOUNT_SPLIT,)),
     "EMAIL": (_composite_email_part, (_COMPOSITE_STRONG_SPLIT, _COMPOSITE_ANY_SPLIT)),
+    # A list of passports (`१२३४५६७, २३४५६७८ र ३४५६७८९`): a passport number has no
+    # separator inside it, so a list separator always ends one.
+    "PASSPORT-NO": (_composite_passport_part, (_COMPOSITE_STRONG_SPLIT,)),
 }
 
 

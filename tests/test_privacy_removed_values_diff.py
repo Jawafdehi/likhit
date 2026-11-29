@@ -29,7 +29,8 @@ _PLACEHOLDER = re.compile(r"\[REDACTED:([A-Z-]+)\]")
 
 
 def _reference_removed_values(text: str, mode: RedactionMode) -> list[tuple[str, str]]:
-    """The pre-change implementation: one character diff over the whole text."""
+    """The pre-change implementation: one character diff over the whole text (then the
+    same blank-line split, :func:`pdf_ocr.split_value_blocks`, which is not the diff)."""
     redacted = redact_text(text, mode=mode).text
     if redacted == text:
         return []
@@ -60,7 +61,7 @@ def _reference_removed_values(text: str, mode: RedactionMode) -> list[tuple[str,
                 values.extend(zip(kinds, parts))
                 continue
         values.append((kinds[0], value))
-    return values
+    return pdf_ocr.split_value_blocks(values)
 
 
 NAMES = (
