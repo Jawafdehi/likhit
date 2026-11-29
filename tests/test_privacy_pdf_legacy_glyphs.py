@@ -504,3 +504,51 @@ def test_a_date_glued_to_a_reordered_label_keeps_its_digits(tmp_path, blind_ocr)
 
     assert report.values_removed >= 1
     assert _black_share(out, value_rect) > 0.9
+
+
+def _english_with_a_preeti_copy(*, invisible: bool) -> fitz.Document:
+    """English punctuation in Helvetica, and the same keystrokes on the same boxes in a
+    font named Preeti (the same metrics, embedded under another name)."""
+
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    line = f"The pattern is {MOBILE_PREETI}"
+    page.insert_text((60, 100), line, fontname="helv", fontsize=11)
+    page.insert_font(fontname="F9", fontbuffer=fitz.Font("helv").buffer)
+    page.insert_text(
+        (60, 100), line, fontname="F9", fontsize=11, render_mode=3 if invisible else 0
+    )
+    for xref in range(1, doc.xref_length()):
+        if (
+            doc.xref_get_key(xref, "Type")[1] == "/Font"
+            and doc.xref_get_key(xref, "BaseFont")[1] != "/Helvetica"
+        ):
+            doc.xref_set_key(xref, "BaseFont", "/Preeti")
+    return fitz.open("pdf", doc.tobytes())
+
+
+def test_an_invisible_preeti_copy_of_visible_english_keystrokes_is_not_credited(
+    tmp_path, blind_ocr
+):
+    # The raw keystrokes and boxes are identical; only the decoded copy is a number, and
+    # its "ink" is the English line's (pr-agent on likhit#149).
+    doc = _english_with_a_preeti_copy(invisible=True)
+    raw, raw_rects = pdf_module.page_glyph_map(doc[0])
+    first, second = raw.index("("), raw.index("(", raw.index("(") + 1)
+    assert raw_rects[first] == raw_rects[second]  # the fixture really coincides
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert MOBILE not in text
+    src = tmp_path / "copy.pdf"
+    doc.save(src)
+
+    report = redact_pdf(
+        src,
+        None,
+        mode=RedactionMode.STRICT,
+        ocr=True,
+        dry_run=True,
+        transcript=TRANSCRIPT,
+    )
+
+    assert report.guided_placed == 0

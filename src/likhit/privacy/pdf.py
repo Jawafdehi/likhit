@@ -575,6 +575,14 @@ def legacy_glyph_map(
     raw_text, raw_rects = page_glyph_map(page)
     overprinted = _overlapped_glyphs(raw_text, raw_rects)
     printed = {_rect_key(r) for r in raw_rects if r is not None}
+    # ...and on the DECODED glyphs that keep a printed glyph's own box: the same raw
+    # keystrokes in two faces (visible English punctuation, an invisible Preeti copy on
+    # the same boxes) are different prints once decoded (pr-agent on likhit#149). Word
+    # boxes are left out here, so a reordered word's letters overprint nothing.
+    overprinted |= _overlapped_glyphs(
+        text,
+        [r if r is not None and _rect_key(r) in printed else None for r in rects],
+    )
     over_rects = [fitz.Rect(key) for key in overprinted]
     for key in drawn:
         if key in printed:
