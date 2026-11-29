@@ -593,7 +593,7 @@ def test_without_the_fallback_a_text_layer_only_value_still_holds(tmp_path, stub
         _redact(src, tmp_path / "out.pdf", transcript=TRANSCRIPT)
 
 
-@pytest.mark.parametrize("gray", [0.0, 0.7])
+@pytest.mark.parametrize("gray", [0.0, 0.7, 0.9])
 def test_a_visible_text_layer_print_no_read_shows_still_holds(tmp_path, stub_ocr, gray):
     # The page PRINTS the value (black, or a light gray a reader still makes out), but
     # OCR reads nothing like it: rasterising would publish it.
@@ -647,6 +647,20 @@ def test_an_unread_scan_elsewhere_keeps_a_text_layer_only_value_held(
     )
     assert [u["fallback"] for u in dry.unplaced] == ["a page image may show it"]
     assert dry.rasterised_all_pages == [] and dry.text_layer_dropped == []
+
+
+def test_vector_artwork_keeps_a_text_layer_only_value_held(tmp_path, stub_ocr):
+    # Digits drawn as outlines are paths, not glyphs: OCR missing them proves nothing.
+    doc = _legacy_doc(**WHITE)
+    doc[1].draw_line(fitz.Point(72, 400), fitz.Point(200, 400))
+    src = tmp_path / "drawn.pdf"
+    doc.save(src)
+    stub_ocr(_plain_read())
+    dry = _redact(
+        src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="page"
+    )
+    assert [u["fallback"] for u in dry.unplaced] == ["a page drawing may show it"]
+    assert dry.text_layer_dropped == []
 
 
 def test_another_held_value_means_nothing_is_rasterised(tmp_path, stub_ocr):

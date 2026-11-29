@@ -1076,9 +1076,11 @@ RASTERISED_ALL = "rasterised_all_text_layer_dropped"
 
 #: A pixel of the original page's render at or below this gray level is ink (0 black,
 #: 255 white) when deciding whether the text layer prints a value where the page shows
-#: nothing (``_text_layer_only``). Anything visibly off-white counts: light-gray or
-#: coloured print a reader can still make out must not pass as blank paper.
-INVISIBLE_INK_LEVEL = 224
+#: nothing (``_text_layer_only``). Anything but near-pure white counts: light-gray or
+#: coloured print a reader can still make out (gray 0.9 renders about 230) must not pass
+#: as blank paper. Only documents with no raster image reach this test, so there is no
+#: scan noise to allow for.
+INVISIBLE_INK_LEVEL = 250
 #: The share of ink pixels inside a text-layer value's glyph boxes above which the page
 #: may SHOW that value (a scanner's invisible OCR layer over printed digits). Fail closed:
 #: a few pixels per glyph box (scan speckle) already hold the document.
@@ -1154,8 +1156,9 @@ def _text_layer_only(
     text under an opaque blank image. A visible print our OCR could not read (a legacy
     font, light-gray print) fails that test and stays held: rasterising would publish it.
 
-    🛑 **Never in a document with a raster image on any page**: OCR missing a value is not
-    proof the picture lacks it (``a page image may show it``). And **never on a scanned
+    🛑 **Never in a document with a raster image or vector drawing on any page**: OCR
+    missing a value is not proof the picture lacks it (``a page image may show it``,
+    ``a page drawing may show it`` -- digits drawn as outlines are no glyphs). And **never on a scanned
     page** (:func:`_is_image_page`): a scan's text layer was read
     FROM its picture, so it is no evidence the picture lacks the value -- an OCR layer
     displaced onto blank paper would pass the ink test while the scan prints the value
@@ -1201,6 +1204,9 @@ def _text_layer_only(
     # image at all is its text layer's rendering, so only there is absence established.
     if any(original[n].get_image_info() for n in pages):
         return "a page image may show it"
+    # Nor vector artwork: digits drawn as outlines are no glyphs, and OCR may miss them.
+    if any(original[n].get_drawings() for n in pages):
+        return "a page drawing may show it"
     return None
 
 

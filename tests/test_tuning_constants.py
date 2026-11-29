@@ -388,8 +388,8 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
         "likhit/privacy/pdf.py",
         "INVISIBLE_INK_LEVEL",
     ): (
-        224,
-        "gray level at or below which a render pixel is ink when asking whether the page shows a text-layer value: anything visibly off-white (light-gray or coloured print a reader can make out) counts, only white/near-white paper does not (pr-agent finding on likhit#148: 128 let light-gray digits pass)",
+        250,
+        "gray level at or below which a render pixel is ink when asking whether the page shows a text-layer value: anything but near-pure white counts (review on likhit#148: 128 let light-gray digits pass, 224 let gray-0.9 print at ~230 pass); only image-free documents reach the test, so no scan noise to allow for",
     ),
     (
         "likhit/privacy/pdf.py",
