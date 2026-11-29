@@ -389,8 +389,10 @@ blocks; a block under 3 digits is dropped (it could never be placed, and identif
 nobody).
 That is what keeps a published PDF from showing what the published transcript hides; an
 approximate OCR match still gets a box, but never counts as proof. After the save, every
-raster page of the **written** file is OCR'd again and anything the rules still find is
-burned (up to two rounds, then refusal). Changed scans are re-encoded (CCITT for 1-bit,
+raster page of the **written** file is OCR'd again and anything the rules still find --
+or any exact read of a value the transcript removes (a further print the first read
+garbled, of a value already placed elsewhere) -- is burned (up to two rounds, then
+refusal). Changed scans are re-encoded (CCITT for 1-bit,
 JPEG q75 otherwise), because pixel redaction writes them back as lossless Flate.
 
 A scan page whose text layer survives that deletion (a glyph straddling the page edge is
