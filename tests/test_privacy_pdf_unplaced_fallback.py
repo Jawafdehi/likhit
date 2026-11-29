@@ -627,6 +627,28 @@ def test_a_scans_text_layer_never_clears_a_value(tmp_path, stub_ocr, at):
     assert dry.rasterised_all_pages == [] and dry.text_layer_dropped == []
 
 
+def test_an_unread_scan_elsewhere_keeps_a_text_layer_only_value_held(
+    tmp_path, stub_ocr
+):
+    # Page 1 carries the value in white text; page 3, a scan, PRINTS it and our OCR
+    # misses it there. No-ink on page 1 proves nothing about page 3's picture.
+    legacy = _legacy_doc(**WHITE)
+    data, scan_loc = _scan_read_as([PLAIN_LINE, CIT_LINE], [PLAIN_LINE, PLAIN_LINE])
+    src = tmp_path / "three.pdf"
+    _pages(legacy, fitz.open("pdf", data)).save(src)
+    plain = _plain_read()
+    stub_ocr(
+        lambda page, _n: _read_what_is_visible(
+            page, scan_loc if page.number == 2 else plain
+        )
+    )
+    dry = _redact(
+        src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="page"
+    )
+    assert [u["fallback"] for u in dry.unplaced] == ["a page image may show it"]
+    assert dry.rasterised_all_pages == [] and dry.text_layer_dropped == []
+
+
 def test_another_held_value_means_nothing_is_rasterised(tmp_path, stub_ocr):
     # One value only the text layer carries; another no page shows at all holds the
     # document anyway, so rasterising would buy nothing.

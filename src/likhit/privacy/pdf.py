@@ -1154,7 +1154,9 @@ def _text_layer_only(
     text under an opaque blank image. A visible print our OCR could not read (a legacy
     font, light-gray print) fails that test and stays held: rasterising would publish it.
 
-    🛑 **Never on a scanned page** (:func:`_is_image_page`): a scan's text layer was read
+    🛑 **Never in a document with a raster image on any page**: OCR missing a value is not
+    proof the picture lacks it (``a page image may show it``). And **never on a scanned
+    page** (:func:`_is_image_page`): a scan's text layer was read
     FROM its picture, so it is no evidence the picture lacks the value -- an OCR layer
     displaced onto blank paper would pass the ink test while the scan prints the value
     elsewhere. Such a print holds the document (``text layer of a scanned page``).
@@ -1192,7 +1194,14 @@ def _text_layer_only(
                         return "text layer prints it over ink"
         finally:
             page.set_rotation(rotation)
-    return None if prints else "no page shows part of it"
+    if not prints:
+        return "no page shows part of it"
+    # 🛑 OCR saying no picture shows the value is a miss, not proof: an image on ANY page
+    # (a scan, a photo of an ID card) may show it unread. Only a document with no raster
+    # image at all is its text layer's rendering, so only there is absence established.
+    if any(original[n].get_image_info() for n in pages):
+        return "a page image may show it"
+    return None
 
 
 def _apply_unplaced_fallback(
@@ -1225,7 +1234,7 @@ def _apply_unplaced_fallback(
     3. **Text layer only** (either level). A value whose page is unknown and that NO
        read of any page -- the OCR reads of every page's original render, and the
        vector pages' glyph maps -- shows any part of, but that the original text layer
-       carries where the page shows no ink, and never on a scanned page
+       carries where the page shows no ink, in a document with no raster image
        (:func:`_text_layer_only`): every page is
        rasterised and the text layer dropped. The output is pictures only and no
        picture shows the value, so it cannot carry it

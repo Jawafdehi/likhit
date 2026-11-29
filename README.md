@@ -408,11 +408,13 @@ exact match places holds the document as above). With it:
   the print is visible (any off-white ink at its glyphs, e.g. a legacy-font or light-gray
   number our OCR could not read: `text layer prints it over ink`) and when it is a scan's
   text layer, which was read from the picture and so proves nothing about it (`text layer of
-  a scanned page`). Nothing is rasterised while any other value still holds the document.
+  a scanned page`), and in any document with a raster image on some page, because OCR
+  missing a value there is no proof the picture lacks it (`a page image may show it`).
+  Nothing is rasterised while any other value still holds the document.
 
 The journal lists `fallback_lines` and `withheld_pages` (kind and masked shape, never the
 value), and each `unplaced` row that still holds says why in `fallback` (`no line matches`,
-`no creditable line match`, `no page shows part of it`, `text layer prints it over ink`, `text layer of a scanned page`, `every page would be withheld`, `blank page`). Every page the fallback changes is a raster page afterwards, so the post-save OCR
+`no creditable line match`, `no page shows part of it`, `text layer prints it over ink`, `text layer of a scanned page`, `a page image may show it`, `every page would be withheld`, `blank page`). Every page the fallback changes is a raster page afterwards, so the post-save OCR
 residue loop and the verification of the written file gate the result exactly as before.
 
 Measured on 23 archive PDFs (439 pages: AG charge sheets, CIAA press releases, OAG reports;
