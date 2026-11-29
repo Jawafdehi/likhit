@@ -48,9 +48,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from functools import partial
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import fitz
 
@@ -358,17 +360,19 @@ def page_glyph_map(
     chars: list[str] = []
     rects: list[fitz.Rect | None] = []
     cache: dict[tuple[str, str], str] = {}
+    content_maps = _content_choices(decoders)
     for block in raw.get("blocks", ()):
         if "lines" not in block:
             continue
         for line in block["lines"]:
-            for span in line["spans"]:
+            latin = _latin_spans(line["spans"], content_maps)
+            for span_index, span in enumerate(line["spans"]):
                 glyphs = [
                     (char["c"], fitz.Rect(char["bbox"]))
                     for char in span.get("chars", ())
                 ]
                 decode = None
-                if decoders is not None:
+                if decoders is not None and not latin[span_index]:
                     font = str(span.get("font", ""))
                     decode = decoders.get(font) or decoders.get(font.split("+", 1)[-1])
                 if decode is None:
@@ -384,6 +388,56 @@ def page_glyph_map(
             chars.append("\n")
             rects.append(None)
     return "".join(chars), rects
+
+
+def _content_choices(
+    decoders: Mapping[str, Callable[[str], str]] | None,
+) -> dict[str, Any]:
+    """The content-detected legacy fonts among ``decoders``: font -> ``LegacyMapChoice``.
+
+    Those are the fonts :func:`legacy_font_decoders` chose by what their text reads as,
+    not by name, so a span in one may still be genuine English set in the same face.
+    """
+
+    if not decoders:
+        return {}
+    return {
+        font: decode.keywords["choice"]
+        for font, decode in decoders.items()
+        if isinstance(decode, partial) and "choice" in decode.keywords
+    }
+
+
+def _latin_spans(spans: list[dict], content_maps: dict[str, Any]) -> list[bool]:
+    """Per span of one line: is it English in a content-detected legacy font, to keep?
+
+    Conversion's own two Latin vetoes, applied as conversion applies them (CodeRabbit on
+    likhit#149): the line-level run veto (``font_based._content_legacy_veto_flags``) and
+    the span-level word veto (``font_based._reads_as_latin_words``). Without them `The
+    pattern is (*%!@#$%^&`, in a face chosen by content, decoded its punctuation to a
+    phone number.
+    """
+
+    if not content_maps:
+        return [False] * len(spans)
+    from ..extractors import font_based
+
+    texts = [
+        {
+            "font": str(span.get("font", "")),
+            "text": "".join(c["c"] for c in span.get("chars", ())),
+        }
+        for span in spans
+    ]
+    flags = font_based._content_legacy_veto_flags(texts, content_maps)
+    return [
+        flag
+        or (
+            item["font"] in content_maps
+            and font_based._reads_as_latin_words(item["text"])
+        )
+        for flag, item in zip(flags, texts)
+    ]
 
 
 #: What a legacy map decodes one key to, one to one and never reordered: the characters
@@ -469,8 +523,6 @@ def legacy_font_decoders(doc: fitz.Document) -> dict[str, Callable[[str], str]]:
 
     # Imported here: the extractors are conversion's machinery, heavy to import, and only a
     # document with a legacy page needs them.
-    from functools import partial
-
     from ..extractors import font_based, legacy_maps
 
     decoders: dict[str, Callable[[str], str]] = {
@@ -515,6 +567,8 @@ def legacy_glyph_map(
 
     text, rects = page_glyph_map(page, decoders=decoders)
     drawn = _glyphs_drawn(page, rects)
+    for key in _overlapped_glyphs(text, rects):
+        drawn[key] = False
     # A blank draws no ink by definition: it is kept, so words stay apart (labels match
     # across their spaces); every other character must be drawn.
     chars = [
@@ -524,6 +578,53 @@ def legacy_glyph_map(
         for ch, rect in zip(text, rects)
     ]
     return "".join(chars), rects
+
+
+#: Share of the smaller of two glyph boxes they must have in common to count as drawn
+#: over each other (kerned or italic neighbours touch; overprinted glyphs coincide).
+OVERPRINT_SHARE = 0.5
+
+
+def _overlapped_glyphs(
+    text: str, rects: list[fitz.Rect | None]
+) -> set[tuple[float, float, float, float]]:
+    """Glyph boxes another, DIFFERENT glyph is drawn over.
+
+    The render comparison (:func:`_glyphs_drawn`) strips the whole text layer, so where
+    two text operations overlap, the pixels of one are credited to both (CodeRabbit on
+    likhit#149): an invisible number laid over visible text would count as drawn. Where
+    two glyph boxes share :data:`OVERPRINT_SHARE` of the smaller one and carry different
+    characters, neither is evidence of its own ink and both are masked. The same
+    characters at the same place are one print drawn twice (double-struck text) and are
+    kept.
+    """
+
+    groups: dict[tuple[float, float, float, float], tuple[fitz.Rect, set[str]]] = {}
+    for ch, rect in zip(text, rects):
+        if rect is None or ch.isspace() or rect.is_empty:
+            continue
+        groups.setdefault(_rect_key(rect), (rect, set()))[1].add(ch)
+    cell = 24.0
+    buckets: dict[tuple[int, int], list[tuple[float, float, float, float]]] = {}
+    for key, (rect, _chars) in groups.items():
+        for gx in range(int(rect.x0 // cell), int(rect.x1 // cell) + 1):
+            for gy in range(int(rect.y0 // cell), int(rect.y1 // cell) + 1):
+                buckets.setdefault((gx, gy), []).append(key)
+
+    def area(rect: fitz.Rect) -> float:
+        return max(rect.width, 0.0) * max(rect.height, 0.0)
+
+    out: set[tuple[float, float, float, float]] = set()
+    for members in buckets.values():
+        for i, a in enumerate(members):
+            ra, ca = groups[a]
+            for b in members[i + 1 :]:
+                rb, cb = groups[b]
+                if ca == cb or (a in out and b in out):
+                    continue
+                if area(ra & rb) >= OVERPRINT_SHARE * min(area(ra), area(rb)) > 0:
+                    out.update((a, b))
+    return out
 
 
 #: Gray levels (0-255) a pixel inside a glyph's box must change by, between the page's

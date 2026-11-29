@@ -386,6 +386,13 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf.py",
+        "OVERPRINT_SHARE",
+    ): (
+        0.5,
+        "share of the smaller of two glyph boxes two DIFFERENT glyphs must have in common to count as drawn over each other (and so as no evidence of their own ink): kerned and italic neighbours touch at well under half a box, an overprint coincides",
+    ),
+    (
+        "likhit/privacy/pdf.py",
         "VISIBLE_GLYPH_DIFF",
     ): (
         64,

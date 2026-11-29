@@ -22,7 +22,9 @@ This file starts at 0.1.8. For earlier releases, see the
   punctuation). Words are decoded whole (short-i reorder) with digits kept on their own
   glyph boxes. Its exact matches credit placement (`Locator.shown`) only for glyphs the
   page's render shows (render diff with and without the text layer), and one physical
-  print counts once per value in every read (double-struck text no longer counts twice). Journalled as `legacy_glyph_pages`. On the six JAW-167 Preeti court orders held
+  print counts once per value in every read (double-struck text no longer counts twice).
+  Glyphs overprinted by a different glyph are not credited (`OVERPRINT_SHARE`), and spans
+  conversion's Latin vetoes keep as English are not decoded. Journalled as `legacy_glyph_pages`. On the six JAW-167 Preeti court orders held
   for "no page shows part of it", every one of their 37 guided values is placed exactly.
 
 - **`redact_pdf(..., unplaced_fallback="line"|"page")` / `likhit-redact pdf

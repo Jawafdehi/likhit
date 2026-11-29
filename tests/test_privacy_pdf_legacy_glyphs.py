@@ -383,3 +383,44 @@ def test_a_preeti_print_outside_the_page_box_does_not_place_the_value(
     )
 
     assert report.guided_placed == 0
+
+
+def test_english_in_a_content_detected_legacy_font_is_not_decoded():
+    # Conversion keeps readable English set in a face it chose by content; so does the
+    # glyph map, or the punctuation decodes to a phone number (CodeRabbit on likhit#149).
+    doc = _preeti_page("The pattern is (*%!@#$%^& for every reader of this page")
+    decoders = pdf_module.legacy_font_decoders(doc)
+    assert decoders
+
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+
+    assert "The pattern is" in text
+    assert "९८५१२३४५६७" not in text
+
+
+def test_an_invisible_number_over_visible_text_is_not_credited(tmp_path, blind_ocr):
+    # Stripping the text layer removes the visible text's pixels too; they are not the
+    # invisible number's ink (CodeRabbit on likhit#149).
+    doc = _preeti_page("g]kfn")
+    page = doc[0]
+    page.insert_text((60, 700), "WWWWWWWWWW", fontname="helv", fontsize=11)
+    page.insert_text(
+        (60, 700), MOBILE_PREETI, fontname="helv", fontsize=11, render_mode=3
+    )
+    _rename_base_fonts(doc, "ABCDEF+Times")
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert MOBILE not in text
+    src = tmp_path / "over.pdf"
+    doc.save(src)
+
+    report = redact_pdf(
+        src,
+        None,
+        mode=RedactionMode.STRICT,
+        ocr=True,
+        dry_run=True,
+        transcript=TRANSCRIPT,
+    )
+
+    assert report.guided_placed == 0
