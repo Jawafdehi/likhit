@@ -358,6 +358,28 @@ def test_page_fallback_withholds_the_page_that_shows_part_of_the_value(
     assert _black_share(out, _line_rect(loc, 0)) < 0.05
 
 
+def test_page_association_reads_every_source_before_clearing(tmp_path, stub_ocr):
+    # Two missing copies: one partly on a scan, one partly in the PIXELS of a vector page
+    # whose text layer has no digits there. Both pages must be withheld.
+    scan, loc = _scan_read_as([CIT_LINE], [PARTIAL_LINE])
+    vector = _vector_page_doc([PLAIN_LINE, "ALIA, कमल कमल बुझेको"])
+    src = tmp_path / "two.pdf"
+    _pages(fitz.open("pdf", scan), vector, _vector_page_doc([PLAIN_LINE])).save(src)
+    vtext, vrects = pdf_module.page_glyph_map(
+        _vector_page_doc([PLAIN_LINE, PARTIAL_LINE])[0]
+    )
+    ptext, prects = pdf_module.page_glyph_map(_vector_page_doc([PLAIN_LINE])[0])
+    reads = {
+        0: loc,
+        1: Locator(vtext, vrects, ocr=True),
+        2: Locator(ptext, prects, ocr=True),
+    }
+    stub_ocr(lambda page, _n: _read_what_is_visible(page, reads[page.number]))
+    twice = f"{CIT_LINE}\n{CIT_LINE}\n"
+    dry = _redact(src, None, dry_run=True, transcript=twice, unplaced_fallback="page")
+    assert dry.withheld_pages == [1, 2] and dry.unplaced == []
+
+
 def test_page_fallback_on_an_anchored_page_withholds_that_page(tmp_path, stub_ocr):
     data, loc = _scan_read_as([PLAIN_LINE], [PLAIN_LINE])
     src = tmp_path / "two.pdf"

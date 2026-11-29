@@ -1295,18 +1295,17 @@ def _apply_unplaced_fallback(
                     # 🛑 Only on evidence nothing counts yet: an exact print already
                     # placed (or a line already credited) is not where the MISSING copy
                     # is, and withholding its page would publish the copy that is.
-                    shown = set()
-                    for read in (locators, pixel_reads):
-                        shown = {
-                            n
-                            for n in pages
-                            if any(
-                                pdf_ocr.partially_shows(unowned(n, loc), value)
-                                for loc in read(n)
-                            )
-                        }
-                        if shown:
-                            break
+                    # Every read of every page, the vector pages' pixels included:
+                    # stopping at the first source that names a page would clear the
+                    # copies only another source shows (a broken ToUnicode map).
+                    shown = {
+                        n
+                        for n in pages
+                        if any(
+                            pdf_ocr.partially_shows(unowned(n, loc), value)
+                            for loc in (*locators(n), *pixel_reads(n))
+                        )
+                    }
                 if shown:
                     withhold |= shown
                     withheld_for += occurrences
