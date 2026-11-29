@@ -552,3 +552,40 @@ def test_an_invisible_preeti_copy_of_visible_english_keystrokes_is_not_credited(
     )
 
     assert report.guided_placed == 0
+
+
+def test_coloured_legacy_glyphs_on_a_panel_of_the_same_gray_are_visible(
+    tmp_path, blind_ocr
+):
+    # Red ink on a green panel of (nearly) the same gray level is plainly visible; a
+    # grayscale comparison would mask it and the rules would miss the value
+    # (pr-agent on likhit#149).
+    red, green = (1.0, 0.0, 0.0), (0.0, 0.59, 0.0)  # both gray 129 in MuPDF
+    citizenship = "१२३४५/६७८".translate(_TO_PREETI_DIGITS).replace("/", "÷")
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    y = 100.0
+    for line in _PREETI_LINES * 3:
+        page.insert_text((60, y), line, fontname="helv", fontsize=11)
+        y += 18
+    page.draw_rect(fitz.Rect(40, y, 560, y + 30), color=green, fill=green)
+    page.insert_text(
+        (60, y + 18),
+        f"gf=k|=g+= {citizenship}",
+        fontname="helv",
+        fontsize=11,
+        color=red,
+    )
+    _rename_base_fonts(doc, "ABCDEF+Times")
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert "१२३४५" in text
+    src = tmp_path / "colour.pdf"
+    doc.save(src)
+    value_rect = _keystroke_rect(doc[0], citizenship)
+    out = tmp_path / "out.pdf"
+
+    report = redact_pdf(src, out, mode=RedactionMode.STRICT, ocr=True)
+
+    assert report.values_removed >= 1
+    assert _black_share(out, value_rect) > 0.9

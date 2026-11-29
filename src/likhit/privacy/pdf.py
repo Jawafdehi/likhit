@@ -687,7 +687,8 @@ def _glyphs_drawn(
 
     The page is rendered as it is and again with its whole text layer removed (images and
     line art kept); a glyph is drawn when some pixel inside its box differs by
-    :data:`VISIBLE_GLYPH_DIFF` or more (one pixel in from the box's edge). Text under an opaque image or box, white text, and
+    :data:`VISIBLE_GLYPH_DIFF` or more in any colour channel (one pixel in from the box's
+    edge). Text under an opaque image or box, white text, and
     invisible text (render mode 3) all leave the two renders identical there.
     """
 
@@ -701,11 +702,13 @@ def _glyphs_drawn(
         target.set_rotation(0)
         try:
             return target.get_pixmap(
-                dpi=FLATTEN_DPI, colorspace=fitz.csGRAY, annots=False
+                dpi=FLATTEN_DPI, colorspace=fitz.csRGB, alpha=False, annots=False
             )
         finally:
             target.set_rotation(rotation)
 
+    # In colour: red ink on a green panel can share one gray level (pr-agent on
+    # likhit#149); any channel changing counts.
     shown = render(page)
     with fitz.open() as scratch:
         scratch.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
@@ -713,7 +716,7 @@ def _glyphs_drawn(
         _strip_text_layer(bare)
         hidden = render(bare)
     seen, bare_px = shown.samples, hidden.samples
-    width, origin = shown.width, fitz.IRect(shown.irect)
+    stride, n, origin = shown.stride, shown.n, fitz.IRect(shown.irect)
     drawn: dict[tuple[float, float, float, float], bool] = {}
     for key, rect in boxes.items():
         area = fitz.IRect((rect * scale).round())
@@ -723,8 +726,8 @@ def _glyphs_drawn(
         area &= hidden.irect
         rows = (
             (
-                (y - origin.y0) * width + area.x0 - origin.x0,
-                (y - origin.y0) * width + area.x1 - origin.x0,
+                (y - origin.y0) * stride + (area.x0 - origin.x0) * n,
+                (y - origin.y0) * stride + (area.x1 - origin.x0) * n,
             )
             for y in range(area.y0, area.y1)
         )
