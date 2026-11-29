@@ -271,7 +271,10 @@ def test_a_print_placed_exactly_for_one_value_never_credits_another(tmp_path, st
 
 def test_a_placed_print_does_not_name_the_page_of_a_missing_copy(tmp_path, stub_ocr):
     # The value is needed twice; page 1 prints it once (placed), page 2 shows nothing
-    # like it. Withholding page 1 would publish wherever the second copy really is.
+    # like it. Withholding page 1 would publish wherever the second copy really is -- so
+    # page 1 is not withheld. With every read of every page searched and nothing showing
+    # a second copy, the transcript simply has more copies than the document prints
+    # (JAW-167 transcript surplus): the document is not held for it either.
     scan, loc = _scan_read_as([CIT_LINE], [EXACT_LINE])
     plain = _vector_page_doc([PLAIN_LINE])
     src = tmp_path / "two.pdf"
@@ -284,7 +287,8 @@ def test_a_placed_print_does_not_name_the_page_of_a_missing_copy(tmp_path, stub_
     twice = f"{CIT_LINE}\n{CIT_LINE}\n"
     dry = _redact(src, None, dry_run=True, transcript=twice, unplaced_fallback="page")
     assert dry.withheld_pages == []
-    assert [u["fallback"] for u in dry.unplaced] == ["no page shows part of it"]
+    assert dry.unplaced == []
+    assert [(s["placed"], s["transcript"]) for s in dry.transcript_surplus] == [(1, 2)]
 
 
 def test_a_band_clipped_off_the_page_is_empty():

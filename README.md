@@ -370,9 +370,23 @@ A value the transcript wrote as a list (two phone numbers `98…/98…` or `98�
 accounts joined by `र`, two addresses) that the page never prints joined is placed part by
 part, and counts as placed only when **every** part is found exactly (each part a whole
 phone number, account or address; accounts split only at a list word, a comma or a
-semicolon; a value whose pieces would be fragments stays whole). A value wrapped over two
+semicolon; a value whose pieces would be fragments stays whole; a list of passports splits
+at a comma, slash, semicolon or list word, each part a whole passport number; a list word
+typed with no spaces between two numbers, `…४५६७र०१-…`, splits too). A value wrapped over
 lines -- an address at any character, a long number at a line break, either with or
-without a hyphen at the break -- is matched whole.
+without a hyphen at the break -- is matched whole. A long number (6+ digits) may also be
+split over lines or table cells: a bare line break, a blank run wider than a separator
+run, or a cell boundary (the next glyph on the same printed row 0.8 glyph heights or more
+away, even when the text layer puts only a line break or nothing between them) -- once
+for a 6-7 digit value, up to `n // 4` times from 8 digits; Devanagari, ASCII or mixed
+digits. Such a match must still stand alone: a digit glued on before or after it is a
+longer number, unless it sits in another cell of the row or the neighbouring line is
+itself a whole fragment of another number at least as long as this value's shortest (a
+column of numbers in a narrow cell). A digit the text layer glues on with nothing between
+but the page prints a cell away does not make a number longer. A transcript value that
+spans a blank line (a table row number and the account after it) is split into its
+blocks; a block under 3 digits is dropped (it could never be placed, and identifies
+nobody).
 That is what keeps a published PDF from showing what the published transcript hides; an
 approximate OCR match still gets a box, but never counts as proof. After the save, every
 raster page of the **written** file is OCR'd again and anything the rules still find is
@@ -414,6 +428,15 @@ exact match places holds the document as above). With it:
   value is never published on a page nobody could find. A document whose every non-blank
   page would be withheld is held too, and a value of a blank page (a transcript that is not
   this PDF's) always holds.
+- Either level, **transcript surplus**: a transcript without anchors may have MORE copies
+  of a value than the document prints (a phone repeated in the order's summary). A value
+  still short after the line step is not held for that when at least one copy was placed
+  exactly (and burned, with every other exact print) and no read of any page -- the
+  raster pages' OCR reads, every vector page's glyph map and an OCR read of its render --
+  shows any other part of it (the `page` rule's test above). It is journalled in
+  `transcript_surplus` (kind, masked shape, copies placed and copies in the transcript).
+  Never in a document with a legacy-font page: OCR cannot read a Preeti page's digits, so
+  "no read shows it" would not be evidence there.
 
 The journal lists `fallback_lines` and `withheld_pages` (kind and masked shape, never the
 value), and each `unplaced` row that still holds says why in `fallback` (`no line matches`,

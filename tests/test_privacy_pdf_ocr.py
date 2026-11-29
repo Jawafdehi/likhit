@@ -1355,14 +1355,19 @@ def test_a_number_wrapped_at_a_line_end_is_matched_whole():
         f"मो. {PHONE_A[:5]} \n  {PHONE_A[5:]} मा",
         f"मो. {PHONE_A[:5]}-\n{PHONE_A[5:]} मा",
         f"मो. {PHONE_A[:5]}\n-{PHONE_A[5:]} मा",
+        # A narrow cell: a 10-digit value may wrap twice (`_split_allowance`: n // 4).
+        f"मो. {PHONE_A[:4]}\n{PHONE_A[4:7]}\n{PHONE_A[7:]}",
     ):
         assert len(locate_value(_loc(page), PHONE_A, approximate=False)) == 1, page
-    # Still not: a word between, a blank line between, two bare wraps in one value,
-    # a short value, or a slice of a longer number on the next line.
+    # Still not: a word between, a blank line between, more bare wraps than the value's
+    # length allows, a short value, or a slice of a longer number on the next line.
     for page, value in (
         (f"मो. {PHONE_A[:5]}\nघर {PHONE_A[5:]}", PHONE_A),
         (f"मो. {PHONE_A[:5]}\n\n{PHONE_A[5:]}", PHONE_A),
-        (f"मो. {PHONE_A[:4]}\n{PHONE_A[4:7]}\n{PHONE_A[7:]}", PHONE_A),
+        (
+            f"मो. {PHONE_A[:3]}\n{PHONE_A[3:6]}\n{PHONE_A[6:8]}\n{PHONE_A[8:]}",
+            PHONE_A,
+        ),
         ("ना.प्र.नं. १२३\n४५ मा", "१२३४५"),
         (f"मो. {PHONE_A[:5]}\n{PHONE_A[5:]}7 मा", PHONE_A),
         # ...or a wrapped tail of a longer number glued on by a separator.
