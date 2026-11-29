@@ -484,3 +484,23 @@ def test_a_low_contrast_labelled_preeti_value_with_no_transcript_is_still_burned
 
     assert report.values_removed >= 1
     assert _black_share(out, value_rect) > 0.9
+
+
+def test_a_date_glued_to_a_reordered_label_keeps_its_digits(tmp_path, blind_ocr):
+    # `ldlt@)$)…` is one word: the reordered letters get the word's box, the digits keep
+    # their own boxes inside it. That containment is no overprint -- every glyph is
+    # visible -- so the date stays readable for the rules (pr-agent on likhit#149).
+    date = "@)$)÷)%÷!@"  # २०४०/०५/१२
+    doc = _preeti_page(f"hGd ldlt{date}")
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert "२०४०/०५/१२" in text
+    src = tmp_path / "glued.pdf"
+    doc.save(src)
+    value_rect = _keystroke_rect(doc[0], date)
+    out = tmp_path / "out.pdf"
+
+    report = redact_pdf(src, out, mode=RedactionMode.STRICT, ocr=True)
+
+    assert report.values_removed >= 1
+    assert _black_share(out, value_rect) > 0.9

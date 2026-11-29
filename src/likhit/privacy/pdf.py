@@ -567,8 +567,26 @@ def legacy_glyph_map(
 
     text, rects = page_glyph_map(page, decoders=decoders)
     drawn = _glyphs_drawn(page, rects)
-    for key in _overlapped_glyphs(text, rects):
-        drawn[key] = False
+    # Overprints are a property of the PRINTED glyphs, so they are found on the raw map:
+    # a reordered word's letters share the word's box, and the digits inside it (which
+    # keep their own boxes) are not drawn over by them (pr-agent on likhit#149). A
+    # decoded box that is no printed glyph's (a word's) is masked when any glyph it
+    # spans is overprinted.
+    raw_text, raw_rects = page_glyph_map(page)
+    overprinted = _overlapped_glyphs(raw_text, raw_rects)
+    printed = {_rect_key(r) for r in raw_rects if r is not None}
+    over_rects = [fitz.Rect(key) for key in overprinted]
+    for key in drawn:
+        if key in printed:
+            if key in overprinted:
+                drawn[key] = False
+            continue
+        box = fitz.Rect(key)
+        if any(
+            (box & r).get_area() >= OVERPRINT_SHARE * r.get_area() > 0
+            for r in over_rects
+        ):
+            drawn[key] = False
     # A blank draws no ink by definition: it is kept, so words stay apart (labels match
     # across their spaces); every other character must be drawn.
     chars = [
