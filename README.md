@@ -378,7 +378,9 @@ exact match places holds the document as above). With it:
   A window whose digits are exactly ANOTHER removed value is that value's print and is
   skipped. The **whole line** it sits on is blacked out, full page width; a vector page with
   such a line becomes a burned render (no text layer). Each distinct line places one
-  occurrence. What is still short holds the document.
+  occurrence -- never the line of a print placement already credited (that would count one
+  print twice while the missing copy stays visible). What is still short holds the
+  document.
 - `page`: `line` first; a value still short has its **page replaced by a placeholder**
   ("यो पृष्ठ रोकिएको छ: व्यक्तिगत विवरण / Page withheld: contains personal data", an image,
   no text layer; the page's annotations, form fields and links go too). For a value whose
@@ -391,7 +393,8 @@ exact match places holds the document as above). With it:
   this PDF's) always holds.
 
 The journal lists `fallback_lines` and `withheld_pages` (kind and masked shape, never the
-value). Every page the fallback changes is a raster page afterwards, so the post-save OCR
+value), and each `unplaced` row that still holds says why in `fallback` (`no line matches`,
+`no page shows part of it`, `every page would be withheld`, `blank page`). Every page the fallback changes is a raster page afterwards, so the post-save OCR
 residue loop and the verification of the written file gate the result exactly as before.
 
 Measured on 23 archive PDFs (439 pages: AG charge sheets, CIAA press releases, OAG reports;

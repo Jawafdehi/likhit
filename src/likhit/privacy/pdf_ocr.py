@@ -1465,24 +1465,51 @@ def relocate_value(
     4-5 digit run is a year or an amount. An address matches a token within
     ``len // 6`` edits (at least one).
 
-    ``exclude`` holds the match keys of the OTHER required values: a window whose digits
-    are exactly another value is that value's print, not a garbled copy of this one.
+    Exact prints are returned too, and the approximate search runs on the REST of the
+    page (exact prints masked): a garbled second copy on a page that also prints the value
+    exactly is still found. Which of these may CREDIT a missing occurrence is the
+    caller's question -- an exact print was already credited by placement.
+
+    ``exclude`` holds the match keys of the OTHER required values: a window whose whole
+    written number (or address token) is exactly another value is that value's print,
+    not a garbled copy of this one.
     """
+
+    def overlaps(span: tuple[int, int], others: list[tuple[int, int]]) -> bool:
+        return any(span[0] < e and s < span[1] for s, e in others)
 
     if "@" in value:
         needle = value.strip().lower()
-        spans = locate_value(loc, value, approximate=True)
+        tokens = _email_tokens(loc.text)
+        others = [(s, e) for s, e, token in tokens if token in exclude]
+        spans = [
+            span
+            for span in locate_value(loc, value, approximate=True)
+            if not overlaps(span, others)
+        ]
         cap = max(1, len(needle) // 6)
-        for start, end, token in _email_tokens(loc.text):
-            if any(start < e and s < end for s, e in spans):
+        for start, end, token in tokens:
+            if token in exclude or overlaps((start, end), spans):
                 continue
             if token and _bounded_levenshtein(token, needle, cap) <= cap:
                 spans.append((start, end))
         return spans
     view = _fallback_view(loc)
+    exact = locate_value(view, value, approximate=False)
+    rest = view
+    if exact:
+        masked = list(view.text)
+        for s, e in exact:
+            masked[s:e] = "\u2588" * (e - s)
+        rest = Locator("".join(masked), view.rects, view.ocr)
+    found = exact + [
+        span
+        for span in locate_value(rest, value, approximate=True)
+        if not overlaps(span, exact)
+    ]
     want = _digits(value)
     spans = []
-    for s, e in locate_value(view, value, approximate=True):
+    for s, e in found:
         number = _digits(_whole_number(view.text, s, e))
         if number == want or number not in exclude:
             spans.append((s, e))

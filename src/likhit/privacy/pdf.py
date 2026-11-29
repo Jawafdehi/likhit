@@ -772,9 +772,14 @@ class _Guidance:
     """
 
     def __init__(
-        self, transcript: Mapping[int, str] | str, mode: RedactionMode
+        self,
+        transcript: Mapping[int, str] | str,
+        mode: RedactionMode,
+        *,
+        keep_reads: bool = False,
     ) -> None:
         self.mode = mode
+        self.keep_reads = keep_reads
         self.document = isinstance(transcript, str)
         self.pages: Mapping[int, str] = (
             {} if isinstance(transcript, str) else transcript
@@ -790,7 +795,8 @@ class _Guidance:
         #: that is not this PDF's). For ``redact_pdf(unplaced_fallback=...)`` only.
         self.missing: list[tuple[int | None, str, str, bool]] = []
         #: OCR reads of each page's ORIGINAL render taken on the way, reused by the
-        #: fallback instead of reading the page again.
+        #: fallback instead of reading the page again. Kept only when a fallback is
+        #: selected (``keep_reads``): otherwise nothing reads them.
         self.reads: dict[int, list[pdf_ocr.Locator]] = {}
         self._page_values: dict[int, list[tuple[str, str]]] = {}
 
@@ -803,6 +809,10 @@ class _Guidance:
                 pdf_ocr.transcript_removed_values(text, self.mode) if text else []
             )
         return self._page_values[number]
+
+    def keep(self, number: int, loc: pdf_ocr.Locator) -> None:
+        if self.keep_reads:
+            self.reads.setdefault(number, []).append(loc)
 
     def all_keys(self, pages: int) -> frozenset[str]:
         """Match keys of every guided value of the document."""
@@ -893,7 +903,7 @@ class _Guidance:
             with fitz.open(source) as original:
                 reads = {n: _second_read(original[n])() for n in sorted(raster_pages)}
             for n, loc in reads.items():
-                self.reads.setdefault(n, []).append(loc)
+                self.keep(n, loc)
             boxes: dict[int, list[fitz.Rect]] = {n: [] for n in reads}
             for n, loc in reads.items():
                 again = needs.read(loc, needs.second_read_keys(pending), boxes[n])
@@ -965,7 +975,7 @@ def _redact_image_page(
     placement = guidance.locate(page, locators, second_read=True)
     boxes += placement.boxes
     guidance.record(page, placement, report)
-    guidance.reads.setdefault(page.number, []).append(locators[0])
+    guidance.keep(page.number, locators[0])
     _strip_text_layer(page)
     if page_glyph_map(page)[0].strip():
         # 🛑 The strip deletes only glyphs inside the page box: one straddling its edge
@@ -995,7 +1005,7 @@ def _flatten_page(
     placement = guidance.locate(page, [loc], second_read=True)
     boxes += placement.boxes
     guidance.record(page, placement, report)
-    guidance.reads.setdefault(page.number, []).append(loc)
+    guidance.keep(page.number, loc)
     # 🛑 Not a whole-page redaction annotation, as before: it leaves a glyph that only
     # straddles the page edge (measured on converted court orders: one character
     # touching the page box, not inside it), and `_verify` then refused the whole
@@ -1113,6 +1123,7 @@ def _apply_unplaced_fallback(
     blank_pages: set[int],
     vector_pages: set[int],
     raster_pages: set[int],
+    changed_pages: set[int],
     report: PdfRedactionReport,
 ) -> None:
     """``redact_pdf(unplaced_fallback=...)``: what to do with a guided value no exact
@@ -1166,40 +1177,71 @@ def _apply_unplaced_fallback(
             short[group] += 1
             sample.setdefault(group, (kind, value))
 
+        def print_box(loc: pdf_ocr.Locator, s: int, e: int) -> fitz.Rect | None:
+            rects = [r for r in loc.rects[s:e] if r is not None]
+            if not rects:
+                return None
+            box = fitz.Rect(rects[0])
+            for r in rects[1:]:
+                box |= r
+            return box
+
+        def band_of(n: int, loc: pdf_ocr.Locator, s: int, e: int) -> fitz.Rect | None:
+            a, b = pdf_ocr.line_span(loc, s, e)
+            rects = [r for r in loc.rects[a:b] if r is not None]
+            return _line_band(doc[n], rects) if rects else None
+
         bands: dict[int, list[fitz.Rect]] = {}
+        # Per page, the prints (unpadded boxes) the fallback has credited to SOME value:
+        # one print -- `12345678902`, one edit from two required values -- credits one.
+        owned: dict[int, list[fitz.Rect]] = {}
         for group in list(short):
             page_number, key = group
             kind, value = sample[group]
             found = 0
             for n in pages if page_number is None else [page_number]:
-                lines: list[fitz.Rect] = []
+                # 🛑 The prints placement already CREDITED (exact matches in the reads
+                # that give credit: OCR on a raster page, the glyph map on a vector page).
+                # A fuzzy hit there is that same print again; crediting it would clear
+                # the deficit while the missing copy stays on the page.
+                credit = [loc for loc in locators(n) if loc.ocr == (n in raster_pages)]
+                taken = list(owned.get(n, ())) + [
+                    box
+                    for loc in credit
+                    for s, e in pdf_ocr.locate_value(loc, value, approximate=False)
+                    if (box := print_box(loc, s, e)) is not None
+                ]
+                mine: list[fitz.Rect] = []
                 for loc in locators(n):
                     for s, e in pdf_ocr.relocate_value(
                         loc, value, exclude=keys - {key}
                     ):
-                        a, b = pdf_ocr.line_span(loc, s, e)
-                        rects = [r for r in loc.rects[a:b] if r is not None]
-                        if not rects:
+                        band, box = band_of(n, loc, s, e), print_box(loc, s, e)
+                        if band is None or box is None:
                             continue
-                        band = _line_band(doc[n], rects)
-                        # Two reads of one line are one occurrence (both blacked out).
-                        if not any(band.intersects(other) for other in lines):
+                        # Every candidate line is blacked out. It CREDITS an occurrence
+                        # only as a print no read has already counted: not the same
+                        # print read twice (unpadded boxes overlap), not a print placed
+                        # exactly, not one credited to another value.
+                        bands.setdefault(n, []).append(band)
+                        if found < short[group] and not any(
+                            box.intersects(other) for other in mine + taken
+                        ):
                             found += 1
-                        lines.append(band)
-                if lines:
-                    bands.setdefault(n, []).extend(lines)
-            credited = min(found, short[group])
+                            owned.setdefault(n, []).append(box)
+                        mine.append(box)
             report.fallback_lines += [
                 {
                     "page": None if page_number is None else page_number + 1,
                     "kind": kind,
                     "shape": pdf_ocr._shape(value),
                 }
-            ] * credited
-            short[group] -= credited
+            ] * found
+            short[group] -= found
 
         withhold: set[int] = set()
-        left: list[tuple[int | None, str, str]] = []
+        # (page, kind, value, why it still holds)
+        left: list[tuple[int | None, str, str, str]] = []
         withheld_for: list[tuple[int | None, str, str]] = []
         for group, count in short.items():
             if count <= 0:
@@ -1207,6 +1249,7 @@ def _apply_unplaced_fallback(
             page_number, _key = group
             kind, value = sample[group]
             occurrences = [(page_number, kind, value)] * count
+            why = "no line matches"
             if level == "page":
                 if page_number is not None:
                     shown = {page_number}
@@ -1222,10 +1265,11 @@ def _apply_unplaced_fallback(
                     withhold |= shown
                     withheld_for += occurrences
                     continue
-            left += occurrences
+                why = "no page shows part of it"
+            left += [(*o, why) for o in occurrences]
         if withhold and not set(pages) - withhold:
             # Every page withheld is no document: hold it instead.
-            left += withheld_for
+            left += [(*o, "every page would be withheld") for o in withheld_for]
             withhold = set()
 
     for n, page_bands in sorted(bands.items()):
@@ -1239,19 +1283,27 @@ def _apply_unplaced_fallback(
             vector_pages.discard(n)
             raster_pages.add(n)
         report.rects_applied += len(page_bands)
+        if n not in changed_pages:
+            changed_pages.add(n)
+            report.pages_changed += 1
     for n in sorted(withhold):
         _withhold_page(doc[n])
         vector_pages.discard(n)
         raster_pages.add(n)
         report.withheld_pages.append(n + 1)
-    guidance.missing = [(p, k, v, False) for p, k, v in left] + keep
+        if n not in changed_pages:
+            changed_pages.add(n)
+            report.pages_changed += 1
+    guidance.missing = [(p, k, v, False) for p, k, v, _why in left] + keep
+    # `fallback` says why each value still holds the document after the fallback.
     report.unplaced = [
         {
             "page": None if p is None else p + 1,
             "kind": k,
             "shape": pdf_ocr._shape(v),
+            "fallback": why,
         }
-        for p, k, v, _ok in guidance.missing
+        for p, k, v, why in [*left, *((p, k, v, "blank page") for p, k, v, _ok in keep)]
     ]
 
 
@@ -1443,7 +1495,9 @@ def redact_pdf(
             "ocr=True needs the tesseract binary with the nep and eng language data; "
             "refusing rather than passing scanned pages through unread"
         )
-    guidance = _Guidance(transcript or {}, mode)
+    guidance = _Guidance(
+        transcript or {}, mode, keep_reads=unplaced_fallback is not None
+    )
 
     report = PdfRedactionReport(
         trusted_unicode=trusted_unicode, unplaced_fallback=unplaced_fallback
@@ -1528,6 +1582,8 @@ def redact_pdf(
         vector_pages: set[int] = set()
         raster_pages: set[int] = set()
         blank_pages: set[int] = set()
+        # Pages counted in report.pages_changed, so the fallback counts a page once.
+        changed_pages: set[int] = set()
         for page in doc:
             number = page.number
             page_class = classes[number]
@@ -1552,6 +1608,7 @@ def redact_pdf(
                     if removed or placement.boxes:
                         report.pages_changed += 1
                         report.values_removed += removed
+                        changed_pages.add(number)
                     vector_pages.add(number)
                     report.pages_by_path["vector"] += 1
                     continue
@@ -1562,6 +1619,8 @@ def redact_pdf(
             report.pages_by_path["flatten"] += 1
         guidance.settle(doc, source, raster_pages, report)
         if unplaced_fallback is not None and guidance.missing:
+            # Every raster page was counted by its own path.
+            changed_pages |= raster_pages
             _apply_unplaced_fallback(
                 doc,
                 source,
@@ -1570,6 +1629,7 @@ def redact_pdf(
                 blank_pages,
                 vector_pages,
                 raster_pages,
+                changed_pages,
                 report,
             )
 

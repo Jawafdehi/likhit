@@ -156,6 +156,8 @@ def test_line_fallback_on_a_vector_page_drops_its_text_layer(tmp_path, stub_ocr)
     report = _redact(src, out, transcript=TRANSCRIPT, unplaced_fallback="line")
 
     assert report.unplaced == [] and len(report.fallback_lines) == 1
+    # The page had nothing else removed: the fallback's change is what counts it.
+    assert report.pages_changed == 1
     with fitz.open(out) as res:
         assert pdf_module.page_glyph_map(res[0])[0].strip() == ""
     glyphs = Locator(text, rects, ocr=False)
@@ -171,11 +173,88 @@ def test_line_fallback_alone_still_holds_a_value_no_line_matches(tmp_path, stub_
     dry = _redact(
         src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="line"
     )
-    assert [u["page"] for u in dry.unplaced] == [None]
+    assert [(u["page"], u["fallback"]) for u in dry.unplaced] == [
+        (None, "no line matches")
+    ]
     with pytest.raises(ValueError, match="could not be placed"):
         _redact(
             src, tmp_path / "out.pdf", transcript=TRANSCRIPT, unplaced_fallback="line"
         )
+
+
+EXACT_LINE = "ALIA, 12-34-56-78901 बुझेको"
+
+
+def test_an_exact_print_already_credited_is_not_credited_again(tmp_path, stub_ocr):
+    # The transcript has the value twice. The page prints it once readably (credited by
+    # placement) and once too garbled for any line match: the fallback must not count the
+    # readable print a second time and publish the garbled copy.
+    data, loc = _scan_read_as(
+        [CIT_LINE, PLAIN_LINE, CIT_LINE], [EXACT_LINE, PLAIN_LINE, PARTIAL_LINE]
+    )
+    src = tmp_path / "scan.pdf"
+    src.write_bytes(data)
+    stub_ocr(loc)
+    twice = f"{CIT_LINE}\n{PLAIN_LINE}\n{CIT_LINE}\n"
+    dry = _redact(src, None, dry_run=True, transcript=twice, unplaced_fallback="line")
+    assert dry.guided_placed == 1
+    assert [u["fallback"] for u in dry.unplaced] == ["no line matches"]
+    assert dry.fallback_lines == []
+
+
+def test_a_garbled_copy_beside_an_exact_print_is_still_found(tmp_path, stub_ocr):
+    data, loc = _scan_read_as(
+        [CIT_LINE, PLAIN_LINE, CIT_LINE], [EXACT_LINE, PLAIN_LINE, GARBLED_LINE]
+    )
+    src = tmp_path / "scan.pdf"
+    src.write_bytes(data)
+    stub_ocr(loc)
+    out = tmp_path / "out.pdf"
+    twice = f"{CIT_LINE}\n{PLAIN_LINE}\n{CIT_LINE}\n"
+
+    report = _redact(src, out, transcript=twice, unplaced_fallback="line")
+
+    assert report.guided_placed == 1 and len(report.fallback_lines) == 1
+    assert _black_share(out, _line_rect(loc, 2)) > 0.9
+    assert _black_share(out, _line_rect(loc, 1)) < 0.5
+
+
+def test_relocate_never_takes_another_required_address():
+    loc = _loc("mail: anita.k@example.com")
+    assert relocate_value(loc, "anita.x@example.com")
+    assert (
+        relocate_value(
+            loc, "anita.x@example.com", exclude=frozenset({"anita.k@example.com"})
+        )
+        == []
+    )
+
+
+def test_one_print_near_two_required_values_credits_only_one(tmp_path, stub_ocr):
+    # `12-34-56-78902` is one edit from both required values: it is ONE print, so it
+    # places one of them; the other holds the document.
+    near = "ALIA, 12-34-56-78902 बुझेको"
+    data, loc = _scan_read_as([CIT_LINE], [near])
+    src = tmp_path / "scan.pdf"
+    src.write_bytes(data)
+    stub_ocr(loc)
+    both = f"{CIT_LINE}\nना.प्र.नं. १२-३४-५६-७८९०३ बुझेको\n"
+    dry = _redact(src, None, dry_run=True, transcript=both, unplaced_fallback="line")
+    assert len(dry.fallback_lines) == 1
+    assert [u["fallback"] for u in dry.unplaced] == ["no line matches"]
+
+
+def test_two_close_lines_are_two_occurrences(tmp_path, stub_ocr):
+    # Garbled copies on adjacent lines: their padded bands overlap, their prints do not.
+    data, loc = _scan_read_as([CIT_LINE, CIT_LINE], [GARBLED_LINE, GARBLED_LINE])
+    src = tmp_path / "scan.pdf"
+    src.write_bytes(data)
+    stub_ocr(loc)
+    twice = f"{CIT_LINE}\n{CIT_LINE}\n"
+    report = _redact(
+        src, tmp_path / "out.pdf", transcript=twice, unplaced_fallback="line"
+    )
+    assert len(report.fallback_lines) == 2 and report.unplaced == []
 
 
 # ---------------------------------------------------------------- page placeholder
@@ -230,7 +309,10 @@ def test_page_fallback_still_holds_a_value_no_page_shows_any_part_of(
     dry = _redact(
         src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="page"
     )
-    assert [u["page"] for u in dry.unplaced] == [None] and dry.withheld_pages == []
+    assert [(u["page"], u["fallback"]) for u in dry.unplaced] == [
+        (None, "no page shows part of it")
+    ]
+    assert dry.withheld_pages == []
     with pytest.raises(ValueError, match="could not be placed"):
         _redact(
             src, tmp_path / "out.pdf", transcript=TRANSCRIPT, unplaced_fallback="page"
@@ -243,6 +325,10 @@ def test_page_fallback_never_withholds_every_page(tmp_path, stub_ocr):
     src = tmp_path / "one.pdf"
     src.write_bytes(data)
     stub_ocr(loc)
+    dry = _redact(
+        src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="page"
+    )
+    assert [u["fallback"] for u in dry.unplaced] == ["every page would be withheld"]
     with pytest.raises(ValueError, match="could not be placed"):
         _redact(
             src, tmp_path / "out.pdf", transcript=TRANSCRIPT, unplaced_fallback="page"
