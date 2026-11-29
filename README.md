@@ -330,6 +330,23 @@ system default) and refuses to start without them.
   invisible OCR layer carries digits nobody has checked.
 - **Legacy-font page**, or a Unicode page whose glyph layer lacks a value the transcript has
   (a broken ToUnicode map): the page is replaced by a burned 200-dpi render of itself.
+  On a legacy-font page (Preeti, Kantipur, PCS Nepali, Himali and kin -- by font name, or
+  an ordinary-named font whose text likhit's content detection reads as legacy keystrokes,
+  as when Word's Preeti text is printed without the face) the glyphs are also **decoded in
+  place** with likhit's own legacy maps, word by word (so a short i lands after its
+  consonant: `hGd ldlt` is `जन्म मिति`), each digit and number separator keeping its own
+  glyph's box (they decode one to one and are never reordered; other letters of a
+  reordered word get the word's box): Preeti's `(*%!@#` is read as `९८५१२३` on those six
+  glyphs. The rules and the transcript values are matched on that decoded text beside the
+  OCR read, so a value is found in either form (Unicode where typed in Unicode, its legacy
+  encoding where typed in Preeti); its exact match places it, and its glyph boxes are
+  burned. Only glyphs the page's render shows count: a glyph is kept only if removing the
+  text layer changes the render inside its box (so not render mode 3, white on white, covered by a
+  later image or box, outside the page box, or drawn over by a different glyph, whose
+pixels it would otherwise be credited with). English set in a content-detected legacy face
+is kept as English, by conversion's own Latin vetoes. One physical print counts once, however
+  many times the text layer draws it (double-struck text). The journal lists these pages
+  in `legacy_glyph_pages`.
 - **Unicode page**: glyphs deleted as before.
 
 To see which values were not placed, before or instead of writing:

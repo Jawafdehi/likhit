@@ -386,6 +386,20 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf.py",
+        "OVERPRINT_SHARE",
+    ): (
+        0.5,
+        "share of the smaller of two glyph boxes two DIFFERENT glyphs must have in common to count as drawn over each other (and so as no evidence of their own ink): kerned and italic neighbours touch at well under half a box, an overprint coincides",
+    ),
+    (
+        "likhit/privacy/pdf.py",
+        "VISIBLE_GLYPH_DIFF",
+    ): (
+        16,
+        "gray levels a pixel inside a legacy glyph's box (read one pixel in from its edge) must change by between the page's render and its render without a text layer for the glyph to count as drawn (pr-agent on likhit#149: colour and alpha cannot see a later opaque cover). Text that is not drawn (render mode 3, white on white, covered) leaves the two renders identical, so any change is ink; 16 keeps light-gray print (0.8 gray on white changes its core by ~51 levels) while the one-pixel inset keeps a touching neighbour's anti-aliased edge out",
+    ),
+    (
+        "likhit/privacy/pdf.py",
         "RESIDUE_ROUNDS",
     ): (
         2,
