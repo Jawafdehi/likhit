@@ -1777,14 +1777,26 @@ def _apply_unplaced_fallback(
                     # Every read of every page, the vector pages' pixels included:
                     # stopping at the first source that names a page would clear the
                     # copies only another source shows (a broken ToUnicode map).
-                    shown = {
-                        n
-                        for n in pages
-                        if any(
-                            pdf_ocr.partially_shows(unowned(n, loc), value)
-                            for loc in (*locators(n), *pixel_reads(n))
-                        )
+                    # A list value: each member too. A page showing part of ONE member
+                    # shares too short a run with the joined digits to be named by the
+                    # whole list, and withholding only the pages the whole names would
+                    # publish it (CodeRabbit on likhit#150). Settled only when the whole,
+                    # or every member, is shown somewhere; else the value stays held.
+                    shows = {
+                        needle: {
+                            n
+                            for n in pages
+                            if any(
+                                pdf_ocr.partially_shows(unowned(n, loc), needle)
+                                for loc in (*locators(n), *pixel_reads(n))
+                            )
+                        }
+                        for needle in dict.fromkeys((value, *parts))
                     }
+                    settled = bool(shows[value]) or bool(
+                        parts and all(shows[part] for part in parts)
+                    )
+                    shown = set().union(*shows.values()) if settled else set()
                 if shown:
                     withhold |= shown
                     withheld_for += occurrences

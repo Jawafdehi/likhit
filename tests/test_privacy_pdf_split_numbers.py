@@ -354,6 +354,36 @@ def test_a_list_surplus_is_not_assumed_when_a_page_shows_part_of_one_member(
     assert len(dry.unplaced) == 1
 
 
+def test_page_fallback_withholds_a_page_showing_part_of_one_list_member_too(
+    tmp_path, stub_ocr
+):
+    # One page shares a long run with the joined list digits; ANOTHER shows only six
+    # digits of one member, too short for the whole list to name it. Both are withheld,
+    # not only the first (CodeRabbit on likhit#150).
+    pair = f"सम्पर्क नं. {MOBILE} र {OTHER_MOBILE} बुझेको"
+    joined, joined_loc = _scan_of([f"सम्पर्क नं. {MOBILE}{OTHER_MOBILE[:2]}"])
+    member, member_loc = _scan_of([f"सम्पर्क नं. {OTHER_MOBILE[:6]}0000"])
+    doc = _pages(
+        _vector_page_doc([PLAIN_LINE]),
+        fitz.open("pdf", joined),
+        fitz.open("pdf", member),
+    )
+    src = tmp_path / "two-partials.pdf"
+    doc.save(src)
+    vector = Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True)
+
+    def read(page, _calls):
+        return [vector, joined_loc, member_loc][page.number]
+
+    stub_ocr(read)
+    dry = _redact(
+        src, None, dry_run=True, transcript=f"{pair}\n", unplaced_fallback="page"
+    )
+
+    assert dry.unplaced == []
+    assert dry.withheld_pages == [2, 3]
+
+
 def test_the_residue_pass_looks_for_every_list_form_with_the_same_digits():
     # `111…; 222…` and `111…1; 22…` share their digits (one match key) but not their
     # members: both forms are kept for the residue read (CodeRabbit on likhit#150).
