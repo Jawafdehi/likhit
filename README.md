@@ -362,6 +362,38 @@ raster page of the **written** file is OCR'd again and anything the rules still 
 burned (up to two rounds, then refusal). Changed scans are re-encoded (CCITT for 1-bit,
 JPEG q75 otherwise), because pixel redaction writes them back as lossless Flate.
 
+A scan page whose text layer survives that deletion (a glyph straddling the page edge is
+kept by a whole-page redaction) is replaced by a burned 200-dpi render of itself instead of
+refusing the document; the journal lists it in `text_layer_rasterised_pages`. A flattened
+page gets a fresh content stream holding only its render, for the same reason.
+
+**Unplaced values: `--unplaced-fallback line|page`** (Python:
+`redact_pdf(..., ocr=True, unplaced_fallback="line"|"page")`; default off, so a value no
+exact match places holds the document as above). With it:
+
+- `line`: the value is looked for again, **fuzzily**, in OCR reads of each page's original
+  render (a vector page also in its glyph map): Devanagari or ASCII digits, any spacing and
+  separators between them, `o`/`O`/`l`/`I` read for 0/1, and up to `len // 4` digit edits
+  (short values still need their label or ID column; an address within `len // 6` edits).
+  A window whose digits are exactly ANOTHER removed value is that value's print and is
+  skipped. The **whole line** it sits on is blacked out, full page width; a vector page with
+  such a line becomes a burned render (no text layer). Each distinct line places one
+  occurrence. What is still short holds the document.
+- `page`: `line` first; a value still short has its **page replaced by a placeholder**
+  ("यो पृष्ठ रोकिएको छ: व्यक्तिगत विवरण / Page withheld: contains personal data", an image,
+  no text layer; the page's annotations, form fields and links go too). For a value whose
+  page is unknown (a transcript without anchors) the rule is: withhold **every page that
+  shows part of it** -- a long number sharing half its digits (at least 4) in a row with one
+  written number on the page, a short one equal to a written number, an address sharing its
+  local part within one edit -- and if **no** page does, the document stays held: a known
+  value is never published on a page nobody could find. A document whose every non-blank
+  page would be withheld is held too, and a value of a blank page (a transcript that is not
+  this PDF's) always holds.
+
+The journal lists `fallback_lines` and `withheld_pages` (kind and masked shape, never the
+value). Every page the fallback changes is a raster page afterwards, so the post-save OCR
+residue loop and the verification of the written file gate the result exactly as before.
+
 Measured on 23 archive PDFs (439 pages: AG charge sheets, CIAA press releases, OAG reports;
 JAW-167): 80 of 84 hand-verified sensitive numbers on the JAW-51 gold pages covered, the 4
 misses all shared with the text path; 0 values found by a fresh OCR re-read of the outputs;

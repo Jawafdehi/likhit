@@ -31,6 +31,7 @@ from __future__ import annotations
 import bisect
 import difflib
 import html
+import math
 import re
 import shutil
 import subprocess
@@ -942,6 +943,10 @@ class GuidedPlacement:
     whole_by_key: Counter = field(default_factory=Counter)
     #: Where those counts were found (:attr:`GuidedRead.prints`), for the same merge.
     prints: list = field(default_factory=list)
+    #: ``(kind, value)`` once per occurrence in ``unplaced``, for ``redact_pdf``'s
+    #: ``unplaced_fallback`` (which must look for the value itself, never its shape).
+    #: Never journalled.
+    missing: list = field(default_factory=list)
 
 
 #: Words that join two values in one written list (`९८५१११११११ वा ९८४१११११११`).
@@ -1304,10 +1309,14 @@ class GuidedNeeds:
         ]
 
     def unplaced(self, used: Counter) -> list[tuple[str, str]]:
+        return [(kind, _shape(value)) for kind, value in self.missing(used)]
+
+    def missing(self, used: Counter) -> list[tuple[str, str]]:
+        """``(kind, value)`` once per occurrence still unplaced (never journalled)."""
+
         out: list[tuple[str, str]] = []
         for key, need in self.needed.items():
-            kind, value = self.sample[key]
-            out += [(kind, _shape(value))] * (need - used[key])
+            out += [self.sample[key]] * (need - used[key])
         return out
 
 
@@ -1383,6 +1392,7 @@ def place_guided_values(
         Counter(seen.supply),
         +Counter(seen.whole),
         list(seen.prints),
+        needs.missing(used),
     )
 
 
@@ -1396,7 +1406,10 @@ def unplaced_all(guided: list[tuple[str, str]]) -> GuidedPlacement:
     """A placement in which nothing was found: for a page that has nothing to read."""
 
     return GuidedPlacement(
-        boxes=[], placed=0, unplaced=[(kind, _shape(value)) for kind, value in guided]
+        boxes=[],
+        placed=0,
+        unplaced=[(kind, _shape(value)) for kind, value in guided],
+        missing=list(guided),
     )
 
 
@@ -1408,3 +1421,143 @@ def _shape(value: str) -> str:
     """
 
     return "".join("#" if ch.isalnum() else ch for ch in value)
+
+
+# --------------------------------------------------------------- unplaced-value fallback
+#: Letters OCR reads in place of a digit (`o`/`O` for 0, `l`/`I` for 1). Mapped back to
+#: digits ONLY for the unplaced fallback's fuzzy re-location -- never for placement
+#: credit -- so a value read as `98S1o2345` still finds its line.
+_OCR_DIGIT_LOOKALIKES = str.maketrans("oOlI", "0011")
+
+#: Share of a long value's digits a page's digit run must share CONSECUTIVELY with it for
+#: the fallback to associate the value with that page (``partially_shows``). Half a
+#: 10-digit mobile is 5 digits in a row: rare by chance on one page, and what survives an
+#: OCR read that garbled the other half.
+FALLBACK_PARTIAL_SHARE = 0.5
+
+#: Fewest consecutive shared digits that associate a long value with a page.
+FALLBACK_PARTIAL_MIN_DIGITS = 4
+
+
+def _fallback_view(loc: Locator) -> Locator:
+    """``loc`` with OCR's digit look-alike letters read as digits (same length)."""
+
+    return Locator(loc.text.translate(_OCR_DIGIT_LOOKALIKES), loc.rects, loc.ocr)
+
+
+def _email_tokens(text: str) -> list[tuple[int, int, str]]:
+    return [
+        (m.start(), m.end(), m.group().strip(".,;:()<>[]").lower())
+        for m in re.finditer(r"\S+", text)
+    ]
+
+
+def relocate_value(
+    loc: Locator, value: str, *, exclude: frozenset[str] = frozenset()
+) -> list[tuple[int, int]]:
+    """Spans of ``loc.text`` that FUZZILY hold ``value``: the unplaced fallback's search.
+
+    Wider than :func:`locate_value`'s exact search, and used only to choose which LINE to
+    black out (``redact_pdf(unplaced_fallback=...)``): Devanagari or ASCII digits, any
+    spacing or separators between them (the digit stream ignores both), letters OCR reads
+    for digits (:data:`_OCR_DIGIT_LOOKALIKES`), and windows within ``len // 4`` edits. A
+    short value still needs its label or ID column (as in :func:`locate_value`): a bare
+    4-5 digit run is a year or an amount. An address matches a token within
+    ``len // 6`` edits (at least one).
+
+    ``exclude`` holds the match keys of the OTHER required values: a window whose digits
+    are exactly another value is that value's print, not a garbled copy of this one.
+    """
+
+    if "@" in value:
+        needle = value.strip().lower()
+        spans = locate_value(loc, value, approximate=True)
+        cap = max(1, len(needle) // 6)
+        for start, end, token in _email_tokens(loc.text):
+            if any(start < e and s < end for s, e in spans):
+                continue
+            if token and _bounded_levenshtein(token, needle, cap) <= cap:
+                spans.append((start, end))
+        return spans
+    view = _fallback_view(loc)
+    want = _digits(value)
+    spans = []
+    for s, e in locate_value(view, value, approximate=True):
+        number = _digits(_whole_number(view.text, s, e))
+        if number == want or number not in exclude:
+            spans.append((s, e))
+    return spans
+
+
+def _whole_number(text: str, start: int, end: int) -> str:
+    """``text[start:end]`` grown over the rest of the written number it sits in (digits,
+    and single separators between digits)."""
+
+    def digit(i: int) -> bool:
+        return 0 <= i < len(text) and text[i].translate(_TO_ASCII_DIGITS).isdigit()
+
+    while digit(start - 1) or (
+        start > 1 and text[start - 1] in " -–/.,:" and digit(start - 2)
+    ):
+        start -= 1
+    while digit(end) or (
+        end + 1 < len(text) and text[end] in " -–/.,:" and digit(end + 1)
+    ):
+        end += 1
+    return text[start:end]
+
+
+def _digit_runs(text: str) -> list[str]:
+    """The page's written numbers: digits joined only by :func:`_joins_one_value` gaps."""
+
+    stream, index = _digit_stream(text)
+    runs: list[str] = []
+    start = 0
+    for i in range(1, len(index) + 1):
+        if i == len(index) or not _joins_one_value(text[index[i - 1] + 1 : index[i]]):
+            runs.append(stream[start:i])
+            start = i
+    return [run for run in runs if run]
+
+
+def partially_shows(loc: Locator, value: str) -> bool:
+    """Whether the page may show ``value`` at all: the fallback's page association.
+
+    For a value whose page is unknown (an unanchored transcript) and that no line could
+    be found for: a long number shares :data:`FALLBACK_PARTIAL_SHARE` of its digits (at
+    least :data:`FALLBACK_PARTIAL_MIN_DIGITS`) in a row with one written number on the page;
+    a short one (< :data:`GUIDED_SHORT_VALUE_DIGITS`) is one written number exactly, label
+    or not; an address shares its local part (4+ characters, within one edit) with a token.
+    Deliberately loose -- a page it names is withheld whole -- and a value it names NO page
+    for keeps the document held.
+    """
+
+    if "@" in value:
+        local = value.strip().lower().split("@")[0]
+        if len(local) < 4:
+            return False
+        for _s, _e, token in _email_tokens(loc.text):
+            head = token.split("@")[0]
+            if local in token or _bounded_levenshtein(head, local, 1) <= 1:
+                return True
+        return False
+    want = _digits(value)
+    n = len(want)
+    if n < GUIDED_MIN_DIGITS:
+        return False
+    runs = _digit_runs(_fallback_view(loc).text)
+    if n < GUIDED_SHORT_VALUE_DIGITS:
+        return want in runs
+    need = min(
+        n, max(FALLBACK_PARTIAL_MIN_DIGITS, math.ceil(n * FALLBACK_PARTIAL_SHARE))
+    )
+    pieces = {want[i : i + need] for i in range(n - need + 1)}
+    return any(piece in run for run in runs for piece in pieces)
+
+
+def line_span(loc: Locator, start: int, end: int) -> tuple[int, int]:
+    """The whole OCR (or glyph-map) line(s) holding ``loc.text[start:end]``."""
+
+    line_start = loc.text.rfind("\n", 0, start) + 1
+    line_end = loc.text.find("\n", end)
+    return line_start, len(loc.text) if line_end < 0 else line_end

@@ -13,6 +13,18 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Added
 
+- **`redact_pdf(..., unplaced_fallback="line"|"page")` / `likhit-redact pdf
+  --unplaced-fallback`** (JAW-167; needs `ocr=True`, default off). Instead of holding a
+  document for a transcript value no exact match placed: `line` re-locates it fuzzily in
+  OCR reads of the original page renders (Devanagari/ASCII digits, spacing and separator
+  variants, digit look-alike letters, `len // 4` edits; never on another removed value's
+  exact print) and blacks out its whole line, full width (a vector page becomes a burned
+  render); `page` then replaces the page of a value still short by a bilingual "page
+  withheld" placeholder. A value with no known page withholds every page that shows part of
+  it, and with no such page the document stays held; so does one whose every page would
+  be withheld. Journalled as `fallback_lines` / `withheld_pages`; the residue loop and the
+  output verification still gate publishing.
+
 - **`redact_pdf(..., trusted_unicode=True)` / `likhit-redact pdf --trusted-unicode`** for a
   PDF the caller rendered itself from Unicode text: a page with a low Devanagari share (an
   English news article) is redacted as Unicode text instead of refusing as a legacy-font
@@ -21,6 +33,13 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **`redact_pdf(..., ocr=True)` no longer refuses a document for a raster page whose text
+  layer survives** ("page N was redacted as an image but still carries a text layer"). A
+  whole-page redaction keeps a glyph that straddles the page edge (measured on three
+  converted court orders: one glyph touching the page box, on a flattened page). Flattened
+  pages, and scan pages whose strip leaves any glyph, are now replaced by a burned render
+  with a fresh, empty content stream and resources, so no glyph of the old content can
+  remain (scan pages listed in `text_layer_rasterised_pages`).
 - **`redact_pdf(..., transcript=...)` places list-valued and line-wrapped values instead of
   holding the document** (JAW-167). A removed value the transcript wrote as a list -- two
   phone numbers joined by `/`, `,`, `;`, a danda, a space or `वा`/`र`, two bank accounts
