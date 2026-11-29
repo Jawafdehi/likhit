@@ -253,6 +253,11 @@ class PdfRedactionReport:
     #: 1-based legacy-font pages whose glyphs were decoded in place and read beside OCR
     #: (:func:`legacy_glyph_map`).
     legacy_glyph_pages: list[int] = field(default_factory=list)
+    #: Guided values the (unanchored) transcript has MORE copies of than the document
+    #: prints: every print found is burned, and no read of any page shows any further
+    #: part of the value (see ``_apply_unplaced_fallback``). Kind, masked shape, copies
+    #: placed and copies the transcript has -- never the value.
+    transcript_surplus: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -277,6 +282,7 @@ class PdfRedactionReport:
             "withheld_pages": self.withheld_pages,
             "text_layer_rasterised_pages": self.text_layer_rasterised_pages,
             "legacy_glyph_pages": self.legacy_glyph_pages,
+            "transcript_surplus": self.transcript_surplus,
             "span_shapes": self.span_shapes,
             "no_matched_digits_recorded": True,
         }
@@ -1178,6 +1184,8 @@ class _Guidance:
         #: selected (``keep_reads``): otherwise nothing reads them.
         self.reads: dict[int, list[pdf_ocr.Locator]] = {}
         self._page_values: dict[int, list[tuple[str, str]]] = {}
+        #: Document-level guidance: occurrences placed per match key (after `settle`).
+        self.placed: Counter[str] = Counter()
 
     def values_for(self, number: int) -> list[tuple[str, str]]:
         if self.document:
@@ -1300,6 +1308,7 @@ class _Guidance:
             for n, page_boxes in boxes.items():
                 _burn(doc[n], page_boxes)
                 report.rects_applied += len(page_boxes)
+        self.placed = Counter(used)
         for key, n_needed in needs.needed.items():
             report.guided_values += n_needed
             report.guided_placed += used[key]
@@ -1524,6 +1533,7 @@ def _apply_unplaced_fallback(
     raster_pages: set[int],
     changed_pages: set[int],
     report: PdfRedactionReport,
+    legacy_pages: frozenset[int] = frozenset(),
 ) -> None:
     """``redact_pdf(unplaced_fallback=...)``: what to do with a guided value no exact
     match placed, instead of holding the whole document.
@@ -1540,6 +1550,17 @@ def _apply_unplaced_fallback(
        :func:`pdf_ocr.partially_shows` it; if NO page does, it stays unplaced and the
        document stays held -- a known value is never published on a page nobody could
        find. Nor is a document published whose every non-blank page would be withheld.
+
+    0. **Transcript surplus** (either level). An unanchored transcript may have MORE
+       copies of a value than the document prints (a party's phone repeated in the
+       order's summary). A value still short after the line step is not held for that
+       when (a) at least one copy of it was placed exactly -- the document does print it,
+       and every such print is burned -- and (b) no read of any page (OCR of the raster
+       pages' originals and of every vector page's render, the glyph maps) shows any
+       other part of it (:func:`pdf_ocr.partially_shows`, outside the prints already
+       counted). It is journalled in ``report.transcript_surplus``. Never when the
+       document has a legacy-font page: OCR cannot read that page's digits, so "no read
+       shows it" would not be evidence.
 
     Never for a value of a BLANK page (a wrong transcript): that still holds. Whatever
     this does, the residue pass and :func:`_verify` still gate the written file.
@@ -1687,6 +1708,28 @@ def _apply_unplaced_fallback(
             kind, value = sample[group]
             occurrences = [(page_number, kind, value)] * count
             why = "no creditable line match" if group in matched else "no line matches"
+            if (
+                page_number is None
+                and guidance.placed[_key] > 0
+                and not legacy_pages
+                and not any(
+                    pdf_ocr.partially_shows(unowned(n, loc), value)
+                    for n in pages
+                    for loc in (*locators(n), *pixel_reads(n))
+                )
+            ):
+                # Every copy the document prints is placed and burned, and nothing on
+                # any page shows another: the transcript repeats it more often than
+                # the document does.
+                report.transcript_surplus.append(
+                    {
+                        "kind": kind,
+                        "shape": pdf_ocr._shape(value),
+                        "placed": guidance.placed[_key],
+                        "transcript": guidance.placed[_key] + count,
+                    }
+                )
+                continue
             if level == "page":
                 if page_number is not None:
                     shown = {page_number}
@@ -2088,6 +2131,7 @@ def redact_pdf(
                 raster_pages,
                 changed_pages,
                 report,
+                frozenset(n for n, c in classes.items() if c is PageClass.LEGACY),
             )
 
         # Rule 3. After the pages, because adding redaction annotations puts entries in the
