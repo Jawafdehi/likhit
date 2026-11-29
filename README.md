@@ -437,7 +437,8 @@ exact match places holds the document as above). With it:
 - Either level, **transcript surplus**: a transcript without anchors may have MORE copies
   of a value than the document prints (a phone repeated in the order's summary). A value
   still short after the line step is not held for that when at least one copy was placed
-  exactly (and burned, with every other exact print) and no read of any page -- the
+  exactly (and burned, with every other exact print) -- for a list value (`A र B`), a copy
+  of each member, which the transcript may also list on its own -- and no read of any page -- the
   raster pages' OCR reads, every vector page's glyph map and an OCR read of its render --
   shows any other part of it (the `page` rule's test above). It is journalled in
   `transcript_surplus` (kind, masked shape, copies placed and copies in the transcript).

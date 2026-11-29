@@ -1574,7 +1574,8 @@ def _apply_unplaced_fallback(
        copies of a value than the document prints (a party's phone repeated in the
        order's summary). A value still short after the line step is not held for that
        when (a) at least one copy of it was placed exactly -- the document does print it,
-       and every such print is burned -- and (b) no read of any page (OCR of the raster
+       and every such print is burned; for a list value (:func:`pdf_ocr.composite_parts`),
+       a copy of each member -- and (b) no read of any page (OCR of the raster
        pages' originals and of every vector page's render, the glyph maps) shows any
        other part of it (:func:`pdf_ocr.partially_shows`, outside the prints already
        counted). It is journalled in ``report.transcript_surplus``. Never when the
@@ -1727,9 +1728,17 @@ def _apply_unplaced_fallback(
             kind, value = sample[group]
             occurrences = [(page_number, kind, value)] * count
             why = "no creditable line match" if group in matched else "no line matches"
+            # A list value (`A र B`) counts as printed when each of its members is:
+            # the page's one `A र B` may be credited to standalone `A` and `B` the
+            # transcript also has, and every such print is burned all the same.
+            parts = pdf_ocr.composite_parts(kind, value) or ()
+            printed = guidance.placed[_key] > 0 or bool(
+                parts
+                and all(guidance.placed[pdf_ocr.match_key(part)] > 0 for part in parts)
+            )
             if (
                 page_number is None
-                and guidance.placed[_key] > 0
+                and printed
                 and not legacy_pages
                 and not any(
                     pdf_ocr.partially_shows(unowned(n, loc), value)

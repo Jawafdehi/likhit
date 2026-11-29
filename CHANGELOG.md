@@ -44,8 +44,9 @@ This file starts at 0.1.8. For earlier releases, see the
   the document refused. Journalled as `span_shapes` surface `page_exposed`.
 - **`unplaced_fallback`: transcript surplus** (JAW-167). An unanchored transcript with
   more copies of a value than the document prints no longer holds the document when one
-  copy was placed exactly and no read of any page shows any other part of it (never in a
-  document with a legacy-font page). Journalled as `transcript_surplus`.
+  copy was placed exactly (for a list value `A र B`, a copy of each member) and no read
+  of any page shows any other part of it (never in a document with a legacy-font page).
+  Journalled as `transcript_surplus`.
 - **The post-save OCR residue loop also burns exact reads of transcript values** (JAW-167),
   not only rule hits (a list value whole and member by member): with an unanchored transcript a further print of a value already
   placed elsewhere got no box when the first read garbled it, and the re-read of the

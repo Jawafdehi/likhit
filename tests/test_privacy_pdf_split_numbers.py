@@ -255,6 +255,60 @@ def test_a_transcript_with_more_copies_than_the_document_prints_is_not_held(
     assert _black_share(out, box) > 0.9
 
 
+@pytest.mark.parametrize("level", ["line", "page"])
+def test_a_list_whose_members_are_printed_and_credited_alone_is_a_surplus(
+    tmp_path, stub_ocr, level
+):
+    # The transcript has the pair `A र B` AND each number on its own; the document prints
+    # the pair once. That one print is credited to the standalone values, so the pair
+    # has no print left -- but every member is printed and burned, and nothing else
+    # shows any of it: the transcript repeats it (082-cr-0135 on the live dry run).
+    pair = f"सम्पर्क नं. {MOBILE} र {OTHER_MOBILE} बुझेको"
+    doc = _vector_page_doc([PLAIN_LINE, pair, PLAIN_LINE])
+    src = tmp_path / "pair.pdf"
+    doc.save(src)
+    glyphs = pdf_module.page_glyph_map(doc[0])
+    stub_ocr(Locator(*glyphs, ocr=True))
+    transcript = (
+        f"{pair}\n{PLAIN_LINE}\nमोबाइल नं. {MOBILE} बुझेको\n"
+        f"मोबाइल नं. {OTHER_MOBILE} बुझेको\n"
+    )
+    out = tmp_path / "out.pdf"
+
+    report = _redact(src, out, transcript=transcript, unplaced_fallback=level)
+
+    assert report.unplaced == []
+    assert report.withheld_pages == []
+    assert [s["shape"] for s in report.transcript_surplus] == [
+        "########## # ##########"
+    ]
+    loc = Locator(*glyphs, ocr=False)
+    for value in (MOBILE, OTHER_MOBILE):
+        start = loc.text.index(value)
+        box = fitz.Rect(loc.rects[start])
+        for r in loc.rects[start : start + len(value)]:
+            box |= r
+        assert _black_share(out, box) > 0.9
+
+
+def test_a_list_with_a_member_the_document_never_prints_is_still_held(
+    tmp_path, stub_ocr
+):
+    pair = f"सम्पर्क नं. {MOBILE} र {OTHER_MOBILE} बुझेको"
+    doc = _vector_page_doc([PLAIN_LINE, f"मोबाइल नं. {MOBILE} बुझेको", PLAIN_LINE])
+    src = tmp_path / "half.pdf"
+    doc.save(src)
+    stub_ocr(Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True))
+    transcript = f"{pair}\nमोबाइल नं. {MOBILE} बुझेको\n"
+
+    dry = _redact(
+        src, None, dry_run=True, transcript=transcript, unplaced_fallback="page"
+    )
+
+    assert dry.transcript_surplus == []
+    assert len(dry.unplaced) == 1
+
+
 def test_a_surplus_is_not_assumed_when_another_page_shows_part_of_the_value(
     tmp_path, stub_ocr
 ):
