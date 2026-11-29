@@ -424,3 +424,63 @@ def test_an_invisible_number_over_visible_text_is_not_credited(tmp_path, blind_o
     )
 
     assert report.guided_placed == 0
+
+
+def test_an_invisible_number_on_the_same_boxes_as_visible_text_is_not_credited(
+    tmp_path, blind_ocr
+):
+    # A monospaced face gives the visible letters and the invisible number IDENTICAL
+    # glyph boxes: one box carrying two different characters is no evidence of either's
+    # ink (pr-agent on likhit#149).
+    # A monospaced base font throughout, so the renamed face keeps every box.
+    doc = _preeti_page("g]kfn", font_name="Courier")
+    page = doc[0]
+    page.insert_text((60, 700), "WWWWWWWWWW", fontname="cour", fontsize=11)
+    page.insert_text(
+        (60, 700), MOBILE_PREETI, fontname="cour", fontsize=11, render_mode=3
+    )
+    _rename_base_fonts(doc, "Courier")
+    raw, raw_rects = pdf_module.page_glyph_map(doc[0])
+    by_box: dict = {}
+    for ch, rect in zip(raw, raw_rects):
+        if rect is not None and ch in "W" + MOBILE_PREETI:
+            by_box.setdefault(pdf_module._rect_key(rect), set()).add(ch)
+    # The fixture really prints the two lines on identical boxes.
+    assert sum(len(chars) == 2 for chars in by_box.values()) == len(MOBILE_PREETI)
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert MOBILE not in text
+    src = tmp_path / "same-boxes.pdf"
+    doc.save(src)
+
+    report = redact_pdf(
+        src,
+        None,
+        mode=RedactionMode.STRICT,
+        ocr=True,
+        dry_run=True,
+        transcript=TRANSCRIPT,
+    )
+
+    assert report.guided_placed == 0
+
+
+def test_a_low_contrast_labelled_preeti_value_with_no_transcript_is_still_burned(
+    tmp_path, blind_ocr
+):
+    # Light-gray ink (0.8 on white) is readable: it must stay in the decoded glyph map
+    # so the rules find it without a transcript (pr-agent on likhit#149).
+    citizenship = "१२३४५/६७८".translate(_TO_PREETI_DIGITS).replace("/", "÷")
+    doc = _preeti_page(f"gf=k|=g+= {citizenship}", color=(0.8, 0.8, 0.8))
+    decoders = pdf_module.legacy_font_decoders(doc)
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+    assert "१२३४५" in text
+    src = tmp_path / "gray.pdf"
+    doc.save(src)
+    value_rect = _keystroke_rect(doc[0], citizenship)
+    out = tmp_path / "out.pdf"
+
+    report = redact_pdf(src, out, mode=RedactionMode.STRICT, ocr=True)
+
+    assert report.values_removed >= 1
+    assert _black_share(out, value_rect) > 0.9

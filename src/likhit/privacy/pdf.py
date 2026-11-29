@@ -594,16 +594,28 @@ def _overlapped_glyphs(
     two text operations overlap, the pixels of one are credited to both (CodeRabbit on
     likhit#149): an invisible number laid over visible text would count as drawn. Where
     two glyph boxes share :data:`OVERPRINT_SHARE` of the smaller one and carry different
-    characters, neither is evidence of its own ink and both are masked. The same
-    characters at the same place are one print drawn twice (double-struck text) and are
-    kept.
+    characters, neither is evidence of its own ink and both are masked; so is a box that
+    carries different characters itself. The same characters at the same place are one
+    print drawn twice (double-struck text) and are kept.
     """
 
+    # One printed glyph may decode to several characters on the same box (`|` is `्र`):
+    # consecutive characters on one box are one glyph's, and a group's members are those
+    # glyphs' strings.
     groups: dict[tuple[float, float, float, float], tuple[fitz.Rect, set[str]]] = {}
-    for ch, rect in zip(text, rects):
-        if rect is None or ch.isspace() or rect.is_empty:
+    unit, unit_rect = "", None
+    for ch, rect in [*zip(text, rects), (" ", None)]:
+        if rect is not None and unit_rect is not None and rect == unit_rect:
+            unit += ch
             continue
-        groups.setdefault(_rect_key(rect), (rect, set()))[1].add(ch)
+        if unit_rect is not None and unit.strip():
+            groups.setdefault(_rect_key(unit_rect), (unit_rect, set()))[1].add(
+                unit.strip()
+            )
+        if rect is None or ch.isspace() or rect.is_empty:
+            unit, unit_rect = "", None
+        else:
+            unit, unit_rect = ch, rect
     cell = 24.0
     buckets: dict[tuple[int, int], list[tuple[float, float, float, float]]] = {}
     for key, (rect, _chars) in groups.items():
@@ -614,7 +626,11 @@ def _overlapped_glyphs(
     def area(rect: fitz.Rect) -> float:
         return max(rect.width, 0.0) * max(rect.height, 0.0)
 
-    out: set[tuple[float, float, float, float]] = set()
+    # One box carrying two different glyphs (a monospaced face prints them on identical
+    # boxes) is no evidence of either's ink (pr-agent on likhit#149).
+    out: set[tuple[float, float, float, float]] = {
+        key for key, (_rect, chars) in groups.items() if len(chars) > 1
+    }
     for members in buckets.values():
         for i, a in enumerate(members):
             ra, ca = groups[a]
@@ -628,8 +644,10 @@ def _overlapped_glyphs(
 
 
 #: Gray levels (0-255) a pixel inside a glyph's box must change by, between the page's
-#: render and its render without a text layer, for the glyph to count as drawn.
-VISIBLE_GLYPH_DIFF = 64
+#: render and its render without a text layer, for the glyph to count as drawn. Low, so
+#: light-gray ink counts (0.8 gray on white changes its core by ~51); the box is read
+#: one pixel in from its edge so a neighbour's anti-aliased edge is not this glyph's ink.
+VISIBLE_GLYPH_DIFF = 16
 
 
 def _rect_key(rect: fitz.Rect) -> tuple[float, float, float, float]:
@@ -643,7 +661,7 @@ def _glyphs_drawn(
 
     The page is rendered as it is and again with its whole text layer removed (images and
     line art kept); a glyph is drawn when some pixel inside its box differs by
-    :data:`VISIBLE_GLYPH_DIFF` or more. Text under an opaque image or box, white text, and
+    :data:`VISIBLE_GLYPH_DIFF` or more (one pixel in from the box's edge). Text under an opaque image or box, white text, and
     invisible text (render mode 3) all leave the two renders identical there.
     """
 
@@ -672,7 +690,11 @@ def _glyphs_drawn(
     width, origin = shown.width, fitz.IRect(shown.irect)
     drawn: dict[tuple[float, float, float, float], bool] = {}
     for key, rect in boxes.items():
-        area = fitz.IRect((rect * scale).round()) & shown.irect & hidden.irect
+        area = fitz.IRect((rect * scale).round())
+        if area.width > 2 and area.height > 2:
+            area = fitz.IRect(area.x0 + 1, area.y0 + 1, area.x1 - 1, area.y1 - 1)
+        area &= shown.irect
+        area &= hidden.irect
         rows = (
             (
                 (y - origin.y0) * width + area.x0 - origin.x0,

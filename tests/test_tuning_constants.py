@@ -395,8 +395,8 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
         "likhit/privacy/pdf.py",
         "VISIBLE_GLYPH_DIFF",
     ): (
-        64,
-        "gray levels a pixel inside a legacy glyph's box must change by between the page's render and its render without a text layer for the glyph to count as drawn (pr-agent on likhit#149: colour and alpha cannot see a later opaque cover). A quarter of the range: measured at 200 dpi, a black glyph changes its core pixels by 128 (on a mid-gray image) to 255 (on white) levels, while the two renders are identical outside glyph boxes; 64 keeps only the anti-aliased glyph edges out",
+        16,
+        "gray levels a pixel inside a legacy glyph's box (read one pixel in from its edge) must change by between the page's render and its render without a text layer for the glyph to count as drawn (pr-agent on likhit#149: colour and alpha cannot see a later opaque cover). Text that is not drawn (render mode 3, white on white, covered) leaves the two renders identical, so any change is ink; 16 keeps light-gray print (0.8 gray on white changes its core by ~51 levels) while the one-pixel inset keeps a touching neighbour's anti-aliased edge out",
     ),
     (
         "likhit/privacy/pdf.py",
