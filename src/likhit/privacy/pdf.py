@@ -371,9 +371,6 @@ def page_glyph_map(
                 if decoders is not None:
                     font = str(span.get("font", ""))
                     decode = decoders.get(font) or decoders.get(font.split("+", 1)[-1])
-                    if not _span_is_visible(span):
-                        glyphs = [(_UNSEEN_GLYPH, rect) for _glyph, rect in glyphs]
-                        decode = None
                 if decode is None:
                     for glyph, rect in glyphs:
                         chars.append(glyph)
@@ -454,23 +451,9 @@ def _decode_token(
     return result
 
 
-#: A span is invisible when it is drawn in this colour or lighter on every channel (0-255)
-#: -- white text on white paper -- or with zero alpha (text render mode 3).
-INVISIBLE_SPAN_LEVEL = 250
-
 #: What :func:`legacy_glyph_map` writes for a glyph a reader cannot see: not a digit, not a
 #: separator, so no value can be matched through it.
 _UNSEEN_GLYPH = "\u2588"
-
-
-def _span_is_visible(span: dict) -> bool:
-    """Whether a ``rawdict`` span draws ink: not render mode 3 (alpha 0), not white."""
-
-    if span.get("alpha", 255) == 0:
-        return False
-    colour = int(span.get("color", 0) or 0)
-    channels = ((colour >> 16) & 0xFF, (colour >> 8) & 0xFF, colour & 0xFF)
-    return not all(c >= INVISIBLE_SPAN_LEVEL for c in channels)
 
 
 def legacy_font_decoders(doc: fitz.Document) -> dict[str, Callable[[str], str]]:
@@ -509,26 +492,25 @@ def legacy_glyph_map(
 ) -> tuple[str, list[fitz.Rect | None]]:
     """:func:`page_glyph_map` with every legacy-font glyph decoded to Unicode, in place.
 
-    Each glyph of a span in a font of ``decoders`` is decoded ON ITS OWN, and every
-    character it decodes to gets that glyph's rectangle. That is exact for what redaction
-    places: likhit's legacy maps decode each digit and each separator key to one character
-    and never reorder them (see :data:`PageClass.LEGACY`), so the k-th decoded digit of a
-    value is the k-th glyph that printed it -- Preeti's ``(*%!@#`` is ``९८५१२३``, boxed on
-    those six glyphs. Letters may come out in keystroke order (a short i before its
-    consonant), which only the label patterns see, and they are permissive.
+    Legacy spans are decoded word by word with likhit's own maps (:func:`_decode_token`):
+    a word that decodes glyph by glyph to the same text keeps every glyph's box; in a
+    word the map reorders (a short i before its consonant), digits and number separators
+    -- which the maps decode one to one and never reorder (see :data:`PageClass.LEGACY`)
+    -- keep their own glyphs' boxes and the other letters get the word's box. So
+    Preeti's ``(*%!@#`` is ``९८५१२३``, boxed on those six glyphs, and ``hGd ldlt`` is
+    ``जन्म मिति`` for the rules.
 
     Spans in other fonts are kept as they are, so a page holds both forms of a value: the
     Unicode one where it is typed in Unicode, the legacy encoding (decoded) where it is
-    typed in Preeti. Glyphs a reader cannot see (render mode 3, white) become
-    :data:`_UNSEEN_GLYPH`: this map credits placement (``Locator.shown``), so it must only
-    carry ink.
+    typed in Preeti.
 
-    🛑 **Visible means rendered.** A span's colour and alpha say nothing about what is
-    drawn over it later: an opaque image or a white box can cover a glyph whose span is
-    black. So each glyph is also checked on the page's own render: it counts only when
-    removing the text layer changes the pixels inside its box (:func:`_glyphs_drawn`). A
-    covered copy of a value can therefore never place it while a visible copy elsewhere
-    stays unread.
+    🛑 **Only what the page's render shows.** This map credits placement
+    (``Locator.shown``), so it must only carry ink a reader sees. A span's colour and
+    alpha cannot tell: an opaque image or a box drawn later can cover a black glyph, and
+    white text is visible on a dark panel. So every non-blank character counts only when
+    removing the text layer changes the page's render inside its glyph box
+    (:func:`_glyphs_drawn`); otherwise it becomes :data:`_UNSEEN_GLYPH` (render mode 3,
+    white on white, covered, or outside the page box).
     """
 
     text, rects = page_glyph_map(page, decoders=decoders)

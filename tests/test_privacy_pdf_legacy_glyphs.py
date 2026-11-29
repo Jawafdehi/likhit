@@ -137,6 +137,27 @@ def test_white_legacy_glyphs_are_masked_out():
     assert MOBILE not in text
 
 
+def test_white_legacy_glyphs_on_a_dark_panel_are_visible_and_decoded():
+    # White text on a dark box is ink a reader sees: the render decides, not the colour
+    # (pr-agent on likhit#149).
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    y = 100.0
+    for line in _PREETI_LINES * 3:
+        page.insert_text((60, y), line, fontname="helv", fontsize=11)
+        y += 18
+    page.draw_rect(fitz.Rect(50, y + 2, 300, y + 24), color=(0, 0, 0), fill=(0, 0, 0))
+    page.insert_text(
+        (60, y + 18), MOBILE_PREETI, fontname="helv", fontsize=11, color=(1, 1, 1)
+    )
+    _rename_base_fonts(doc, "ABCDEF+Times")
+    decoders = pdf_module.legacy_font_decoders(doc)
+
+    text, _rects = pdf_module.legacy_glyph_map(doc[0], decoders)
+
+    assert MOBILE in text
+
+
 @pytest.mark.parametrize("cover", ["white box", "image"])
 def test_legacy_glyphs_covered_by_a_later_drawing_are_masked_out(cover):
     # The span is black and opaque, but something drawn after it hides it: its colour

@@ -341,7 +341,7 @@ system default) and refuses to start without them.
   OCR read, so a value is found in either form (Unicode where typed in Unicode, its legacy
   encoding where typed in Preeti); its exact match places it, and its glyph boxes are
   burned. Only glyphs the page's render shows count: a glyph is kept only if removing the
-  text layer changes the render inside its box (so not render mode 3, white, covered by a
+  text layer changes the render inside its box (so not render mode 3, white on white, covered by a
   later image or box, or outside the page box). One physical print counts once, however
   many times the text layer draws it (double-struck text). The journal lists these pages
   in `legacy_glyph_pages`.
