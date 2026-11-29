@@ -792,6 +792,18 @@ def _sibling_number_lines(text: str, at: int, after: bool, lengths: list[int]) -
             return False
         if len(_digits(line)) != length:
             return False
+        # Wrapped the SAME way: bare, like the match itself. A printed separator at a
+        # line end (`12345/` / `67890`) is a different wrap, and a column of those is
+        # no evidence for a bare-wrapped match (CodeRabbit on likhit#150).
+        if line.strip()[0] not in "0123456789०१२३४५६७८९-–" or (
+            line.strip()[-1] not in "0123456789०१२३४५६७८९-–"
+        ):
+            return False
+    for upper, lower in zip(block, block[1:]):
+        gap = re.sub(r"^.*[0-9०-९]", "", upper) + "\n"
+        gap += re.sub(r"[0-9०-९].*$", "", lower)
+        if not _wraps_one_value(gap):
+            return False
     return True
 
 

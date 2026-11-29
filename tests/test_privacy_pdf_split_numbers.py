@@ -104,6 +104,19 @@ def test_a_longer_numbers_wrapped_tail_is_not_a_column():
     assert _found(loc, MOBILE) == []
 
 
+def test_a_column_of_numbers_wrapped_after_a_printed_separator_is_no_sibling():
+    # `98512` / `34567` / `12345/` / `67890`: the next lines are a number wrapped after a
+    # printed slash, not bare like the match -- no column, so the match still glues to
+    # the neighbouring digits (CodeRabbit on likhit#150).
+    loc = _lines("मोबाइल नं.", MOBILE[:5], MOBILE[5:], "१२३४५/", "६७८९०", "कमल कमल")
+    assert _found(loc, MOBILE) == []
+    loc = _lines("मोबाइल नं.", MOBILE[:5], MOBILE[5:], "१२३४५", "/६७८९०", "कमल कमल")
+    assert _found(loc, MOBILE) == []
+    # The bare-wrapped column still places.
+    loc = _lines("मोबाइल नं.", MOBILE[:5], MOBILE[5:], "१२३४५", "६७८९०", "कमल कमल")
+    assert len(_found(loc, MOBILE)) == 1
+
+
 def test_a_long_value_may_wrap_several_times():
     loc = _lines("खाता नं.", ACCOUNT[:5], ACCOUNT[5:10], ACCOUNT[10:14], ACCOUNT[14:])
     assert len(_found(loc, ACCOUNT)) == 1
@@ -307,6 +320,51 @@ def test_a_list_with_a_member_the_document_never_prints_is_still_held(
 
     assert dry.transcript_surplus == []
     assert len(dry.unplaced) == 1
+
+
+def test_a_list_surplus_is_not_assumed_when_a_page_shows_part_of_one_member(
+    tmp_path, stub_ocr
+):
+    # A page shows half of ONE member (`98417` then other digits). Too short a run to
+    # share with the joined digits of the whole list, so only a member-by-member check
+    # sees it: the list is not a surplus and the document stays held (CodeRabbit on
+    # likhit#150).
+    pair = f"सम्पर्क नं. {MOBILE} र {OTHER_MOBILE} बुझेको"
+    partial = f"सम्पर्क नं. {OTHER_MOBILE[:6]}0000"
+    scan, scan_loc = _scan_of([partial])
+    doc = _pages(_vector_page_doc([PLAIN_LINE, pair]), fitz.open("pdf", scan))
+    src = tmp_path / "pair-partial.pdf"
+    doc.save(src)
+    vector = Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True)
+
+    def read(page, _calls):
+        return vector if page.number == 0 else scan_loc
+
+    stub_ocr(read)
+    transcript = (
+        f"{pair}\n{PLAIN_LINE}\nमोबाइल नं. {MOBILE} बुझेको\n"
+        f"मोबाइल नं. {OTHER_MOBILE} बुझेको\n"
+    )
+    dry = _redact(
+        src, None, dry_run=True, transcript=transcript, unplaced_fallback="page"
+    )
+
+    assert dry.transcript_surplus == []
+    # Held: the document is not published on the surplus rule.
+    assert len(dry.unplaced) == 1
+
+
+def test_the_residue_pass_looks_for_every_list_form_with_the_same_digits():
+    # `111…; 222…` and `111…1; 22…` share their digits (one match key) but not their
+    # members: both forms are kept for the residue read (CodeRabbit on likhit#150).
+    guidance = pdf_module._Guidance("", RedactionMode.STRICT)
+    first = ("BANK-ACCOUNT-NO", "१११११११११; २२२२२२२२२२२")
+    second = ("BANK-ACCOUNT-NO", "१११११११११२; २२२२२२२२२२")
+    guidance.values = [first, second, first]
+    assert guidance.all_values(1) == [first, second]
+    loc = _lines("खाता नं. १११११११११ बुझेको")
+    spans = pdf_module._guided_residue(loc, guidance.all_values(1))
+    assert [loc.text[s:e] for s, e in spans] == ["१११११११११"]
 
 
 def test_a_surplus_is_not_assumed_when_another_page_shows_part_of_the_value(

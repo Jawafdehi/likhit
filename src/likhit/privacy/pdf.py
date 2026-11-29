@@ -1221,14 +1221,16 @@ class _Guidance:
             self.reads.setdefault(number, []).append(loc)
 
     def all_values(self, pages: int) -> list[tuple[str, str]]:
-        """Every guided value of the document, one ``(kind, value)`` per match key."""
+        """Every distinct guided ``(kind, value)`` of the document. Not one per match key:
+        two list forms with the same digits (`111; 222` / `1112; 22`) have different
+        members, and the residue pass must look for every one of them."""
 
         found = (
             self.values
             if self.document
             else [kv for n in range(pages) for kv in self.values_for(n)]
         )
-        return list({pdf_ocr.match_key(v): (k, v) for k, v in found}.values())
+        return list(dict.fromkeys(found))
 
     def locate(
         self, page: fitz.Page, locators: list[pdf_ocr.Locator], *, second_read: bool
@@ -1630,6 +1632,9 @@ def _apply_unplaced_fallback(
             group = (page_number, pdf_ocr.match_key(value))
             short[group] += 1
             sample.setdefault(group, (kind, value))
+        # The occurrences each group was short before any line fallback credited one:
+        # with the exact placements, the transcript's own count (for the journal).
+        wanted = Counter(short)
 
         def print_box(loc: pdf_ocr.Locator, s: int, e: int) -> fitz.Rect | None:
             rects = [r for r in loc.rects[s:e] if r is not None]
@@ -1741,9 +1746,13 @@ def _apply_unplaced_fallback(
                 and printed
                 and not legacy_pages
                 and not any(
-                    pdf_ocr.partially_shows(unowned(n, loc), value)
+                    pdf_ocr.partially_shows(unowned(n, loc), shown_value)
                     for n in pages
                     for loc in (*locators(n), *pixel_reads(n))
+                    # Each list member too: a page showing part of ONE member does not
+                    # share a long enough run with the joined digits of the whole list
+                    # (CodeRabbit on likhit#150).
+                    for shown_value in (value, *parts)
                 )
             ):
                 # Every copy the document prints is placed and burned, and nothing on
@@ -1754,7 +1763,7 @@ def _apply_unplaced_fallback(
                         "kind": kind,
                         "shape": pdf_ocr._shape(value),
                         "placed": guidance.placed[_key],
-                        "transcript": guidance.placed[_key] + count,
+                        "transcript": guidance.placed[_key] + wanted[group],
                     }
                 )
                 continue
@@ -1850,7 +1859,7 @@ def _residue_pass(
     guided: list[tuple[str, str]] | None = None,
 ) -> bytes:
     """Re-read every raster page of the WRITTEN bytes; burn whatever the rules still find,
-    and every exact read of a value the transcript removes (``guided``, one per match key).
+    and every exact read of a value the transcript removes (``guided``, every distinct form).
 
     🛑 **On the saved file, not the in-memory document.** Re-encoding a changed scan alters
     what OCR reads, and so does every box already drawn (segmentation changes around it).
