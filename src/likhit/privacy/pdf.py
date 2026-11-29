@@ -253,6 +253,11 @@ class PdfRedactionReport:
     #: 1-based legacy-font pages whose glyphs were decoded in place and read beside OCR
     #: (:func:`legacy_glyph_map`).
     legacy_glyph_pages: list[int] = field(default_factory=list)
+    #: Guided values the (unanchored) transcript has MORE copies of than the document
+    #: prints: every print found is burned, and no read of any page shows any further
+    #: part of the value (see ``_apply_unplaced_fallback``). Kind, masked shape, copies
+    #: placed and copies the transcript has -- never the value.
+    transcript_surplus: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -277,6 +282,7 @@ class PdfRedactionReport:
             "withheld_pages": self.withheld_pages,
             "text_layer_rasterised_pages": self.text_layer_rasterised_pages,
             "legacy_glyph_pages": self.legacy_glyph_pages,
+            "transcript_surplus": self.transcript_surplus,
             "span_shapes": self.span_shapes,
             "no_matched_digits_recorded": True,
         }
@@ -756,6 +762,14 @@ def _merge_rects(rects: list[fitz.Rect]) -> list[fitz.Rect]:
     return merged
 
 
+#: Removal passes over one Unicode page: the rules' hits, then the hits that removal
+#: exposes (a second value on the next line that now sits right after the label:
+#: `ना.प्र.नं. ११११११,` ⏎ `२२२२२२`). The same three rounds JawafdehiAPI's residue
+#: rasteriser runs on the same shape (``residue_raster.KNOWN_VALUE_ROUNDS``): the split
+#: line needs two, a list of three one more.
+EXPOSED_VALUE_ROUNDS = 3
+
+
 def _redact_page(
     page: fitz.Page,
     mode: RedactionMode,
@@ -770,64 +784,75 @@ def _redact_page(
 
     ``extra`` are boxes for guided values (see :mod:`likhit.privacy.pdf_ocr`) that were placed
     on this page's glyph map; they are burned in the same ``apply_redactions`` call.
+
+    The page is then read again, and what the rules find only now -- a value split over
+    two lines, exposed once the first is gone -- is removed too, up to
+    :data:`EXPOSED_VALUE_ROUNDS` passes in all. Otherwise :func:`_verify` finds it on the
+    output and refuses the document (the caller's fallback was to rasterise the page, and
+    a rasterised page must then have every transcript value read back by OCR).
     """
 
-    text, rects = page_glyph_map(page)
-    targets = _targets(text, mode, report.counters)
-    if not targets and not extra:
-        return 0
-
-    to_redact: list[fitz.Rect] = []
-    for target in targets:
-        # 🛑 **The synthetic line separator is not an unplaceable glyph.** `page_glyph_map`
-        # inserts `"\n"` with a `None` rect between lines; it is in the text so the patterns
-        # can see line structure, and it has no glyph *by construction*. Counting it as a
-        # character this pass "could not place" refused any value that wrapped -- which the
-        # same module's docstring advertises as supported -- and refused the whole
-        # **document** for it. An English date makes that routine rather than exotic:
-        # `Date of Birth: 27 August 1979` carries two mandatory spaces, so any column break
-        # inside it tripped the guard.
-        #
-        # The guard itself is unchanged in substance: every character that *does* have a
-        # glyph must carry a rectangle, or the value is one this pass would report as
-        # removed while leaving it in the file.
-        span: list[fitz.Rect] = []
-        unplaceable = 0
-        for index in range(target.start, target.end):
-            rect = rects[index]
-            if rect is not None:
-                span.append(rect)
-            elif text[index] != "\n":
-                unplaceable += 1
-        if unplaceable:
-            raise ValueError(
-                f"page {page.number + 1}: {unplaceable} of "
-                f"{target.end - target.start} characters of a {target.kind} value have no "
-                "glyph rectangle; refusing rather than reporting a value as removed that "
-                "this pass could not place"
+    removed = 0
+    pending = list(extra or ())
+    for round_number in range(EXPOSED_VALUE_ROUNDS):
+        text, rects = page_glyph_map(page)
+        targets = _targets(text, mode, report.counters)
+        if not targets and not pending:
+            break
+        surface = "page" if round_number == 0 else "page_exposed"
+        to_redact: list[fitz.Rect] = []
+        for target in targets:
+            # 🛑 **The synthetic line separator is not an unplaceable glyph.**
+            # `page_glyph_map` inserts `"\n"` with a `None` rect between lines; it is in
+            # the text so the patterns can see line structure, and it has no glyph *by
+            # construction*. Counting it as a character this pass "could not place"
+            # refused any value that wrapped -- which the same module's docstring
+            # advertises as supported -- and refused the whole **document** for it. An
+            # English date makes that routine rather than exotic: `Date of Birth: 27
+            # August 1979` carries two mandatory spaces, so any column break inside it
+            # tripped the guard.
+            #
+            # The guard itself is unchanged in substance: every character that *does*
+            # have a glyph must carry a rectangle, or the value is one this pass would
+            # report as removed while leaving it in the file.
+            span: list[fitz.Rect] = []
+            unplaceable = 0
+            for index in range(target.start, target.end):
+                rect = rects[index]
+                if rect is not None:
+                    span.append(rect)
+                elif text[index] != "\n":
+                    unplaceable += 1
+            if unplaceable:
+                raise ValueError(
+                    f"page {page.number + 1}: {unplaceable} of "
+                    f"{target.end - target.start} characters of a {target.kind} value "
+                    "have no glyph rectangle; refusing rather than reporting a value as "
+                    "removed that this pass could not place"
+                )
+            to_redact.extend(_merge_rects(span))
+            report.span_shapes.append(
+                {
+                    "surface": surface,
+                    "page": page.number + 1,
+                    "kind": target.kind,
+                    "value_chars_removed": target.end - target.start,
+                    "value_digit_count": target.digit_count,
+                    "value_had_separators": target.had_separators,
+                }
             )
-        to_redact.extend(_merge_rects(span))
-        report.span_shapes.append(
-            {
-                "surface": "page",
-                "page": page.number + 1,
-                "kind": target.kind,
-                "value_chars_removed": target.end - target.start,
-                "value_digit_count": target.digit_count,
-                "value_had_separators": target.had_separators,
-            }
-        )
 
-    to_redact.extend(extra or ())
-    # 🛑 Every annotation first, then ONE apply_redactions for the page. Applying per
-    # annotation is the documented performance trap and the usual cause of a loop that
-    # redacts only its last iteration.
-    for rect in to_redact:
-        page.add_redact_annot(rect, fill=REDACTION_FILL)
-    page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
-
-    report.rects_applied += len(to_redact)
-    return len(targets)
+        to_redact.extend(pending)
+        pending = []
+        # 🛑 Every annotation first, then ONE apply_redactions per pass. Applying per
+        # annotation is the documented performance trap and the usual cause of a loop
+        # that redacts only its last iteration.
+        for rect in to_redact:
+            page.add_redact_annot(rect, fill=REDACTION_FILL)
+        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
+        report.rects_applied += len(to_redact)
+        removed += len(targets)
+    return removed
 
 
 def _scrub_document_metadata(doc: fitz.Document) -> None:
@@ -1178,6 +1203,8 @@ class _Guidance:
         #: selected (``keep_reads``): otherwise nothing reads them.
         self.reads: dict[int, list[pdf_ocr.Locator]] = {}
         self._page_values: dict[int, list[tuple[str, str]]] = {}
+        #: Document-level guidance: occurrences placed per match key (after `settle`).
+        self.placed: Counter[str] = Counter()
 
     def values_for(self, number: int) -> list[tuple[str, str]]:
         if self.document:
@@ -1194,14 +1221,16 @@ class _Guidance:
             self.reads.setdefault(number, []).append(loc)
 
     def all_values(self, pages: int) -> list[tuple[str, str]]:
-        """Every guided value of the document, one ``(kind, value)`` per match key."""
+        """Every distinct guided ``(kind, value)`` of the document. Not one per match key:
+        two list forms with the same digits (`111; 222` / `1112; 22`) have different
+        members, and the residue pass must look for every one of them."""
 
         found = (
             self.values
             if self.document
             else [kv for n in range(pages) for kv in self.values_for(n)]
         )
-        return list({pdf_ocr.match_key(v): (k, v) for k, v in found}.values())
+        return list(dict.fromkeys(found))
 
     def locate(
         self, page: fitz.Page, locators: list[pdf_ocr.Locator], *, second_read: bool
@@ -1300,6 +1329,7 @@ class _Guidance:
             for n, page_boxes in boxes.items():
                 _burn(doc[n], page_boxes)
                 report.rects_applied += len(page_boxes)
+        self.placed = Counter(used)
         for key, n_needed in needs.needed.items():
             report.guided_values += n_needed
             report.guided_placed += used[key]
@@ -1524,6 +1554,7 @@ def _apply_unplaced_fallback(
     raster_pages: set[int],
     changed_pages: set[int],
     report: PdfRedactionReport,
+    legacy_pages: frozenset[int] = frozenset(),
 ) -> None:
     """``redact_pdf(unplaced_fallback=...)``: what to do with a guided value no exact
     match placed, instead of holding the whole document.
@@ -1540,6 +1571,18 @@ def _apply_unplaced_fallback(
        :func:`pdf_ocr.partially_shows` it; if NO page does, it stays unplaced and the
        document stays held -- a known value is never published on a page nobody could
        find. Nor is a document published whose every non-blank page would be withheld.
+
+    0. **Transcript surplus** (either level). An unanchored transcript may have MORE
+       copies of a value than the document prints (a party's phone repeated in the
+       order's summary). A value still short after the line step is not held for that
+       when (a) at least one copy of it was placed exactly -- the document does print it,
+       and every such print is burned; for a list value (:func:`pdf_ocr.composite_parts`),
+       a copy of each member -- and (b) no read of any page (OCR of the raster
+       pages' originals and of every vector page's render, the glyph maps) shows any
+       other part of it (:func:`pdf_ocr.partially_shows`, outside the prints already
+       counted). It is journalled in ``report.transcript_surplus``. Never when the
+       document has a legacy-font page: OCR cannot read that page's digits, so "no read
+       shows it" would not be evidence.
 
     Never for a value of a BLANK page (a wrong transcript): that still holds. Whatever
     this does, the residue pass and :func:`_verify` still gate the written file.
@@ -1585,10 +1628,27 @@ def _apply_unplaced_fallback(
         # (page, key) -> occurrences still short, and a sample (kind, value).
         short: Counter[tuple[int | None, str]] = Counter()
         sample: dict[tuple[int | None, str], tuple[str, str]] = {}
+        forms: dict[tuple[int | None, str], dict[tuple[str, str], None]] = {}
         for page_number, kind, value, _ok in pending:
             group = (page_number, pdf_ocr.match_key(value))
             short[group] += 1
             sample.setdefault(group, (kind, value))
+            # Every distinct form: two lists with the same digits (one match key) can
+            # split them into different members, and each form's members are checked.
+            forms.setdefault(group, {})[(kind, value)] = None
+        # ``pending`` carries one sample per match key; take the other forms from the
+        # transcript itself.
+        for page_number, key in forms:
+            for kind, value in (
+                guidance.values
+                if page_number is None
+                else guidance.values_for(page_number)
+            ):
+                if pdf_ocr.match_key(value) == key:
+                    forms[(page_number, key)][(kind, value)] = None
+        # The occurrences each group was short before any line fallback credited one:
+        # with the exact placements, the transcript's own count (for the journal).
+        wanted = Counter(short)
 
         def print_box(loc: pdf_ocr.Locator, s: int, e: int) -> fitz.Rect | None:
             rects = [r for r in loc.rects[s:e] if r is not None]
@@ -1687,6 +1747,46 @@ def _apply_unplaced_fallback(
             kind, value = sample[group]
             occurrences = [(page_number, kind, value)] * count
             why = "no creditable line match" if group in matched else "no line matches"
+            # A list value (`A र B`) counts as printed when each of its members is:
+            # the page's one `A र B` may be credited to standalone `A` and `B` the
+            # transcript also has, and every such print is burned all the same.
+            # Each distinct form of the group with its members (pr-agent on #150: one
+            # representative let a member only another form has slip through).
+            shapes = [
+                (v, tuple(pdf_ocr.composite_parts(k, v) or ())) for k, v in forms[group]
+            ]
+            parts = tuple(dict.fromkeys(p for _v, ps in shapes for p in ps))
+            needles = tuple(dict.fromkeys((value, *(v for v, _ps in shapes), *parts)))
+            printed = guidance.placed[_key] > 0 or all(
+                ps and all(guidance.placed[pdf_ocr.match_key(p)] > 0 for p in ps)
+                for _v, ps in shapes
+            )
+            if (
+                page_number is None
+                and printed
+                and not legacy_pages
+                and not any(
+                    pdf_ocr.partially_shows(unowned(n, loc), shown_value)
+                    for n in pages
+                    for loc in (*locators(n), *pixel_reads(n))
+                    # Each list member too: a page showing part of ONE member does not
+                    # share a long enough run with the joined digits of the whole list
+                    # (CodeRabbit on likhit#150).
+                    for shown_value in needles
+                )
+            ):
+                # Every copy the document prints is placed and burned, and nothing on
+                # any page shows another: the transcript repeats it more often than
+                # the document does.
+                report.transcript_surplus.append(
+                    {
+                        "kind": kind,
+                        "shape": pdf_ocr._shape(value),
+                        "placed": guidance.placed[_key],
+                        "transcript": guidance.placed[_key] + wanted[group],
+                    }
+                )
+                continue
             if level == "page":
                 if page_number is not None:
                     shown = {page_number}
@@ -1697,14 +1797,27 @@ def _apply_unplaced_fallback(
                     # Every read of every page, the vector pages' pixels included:
                     # stopping at the first source that names a page would clear the
                     # copies only another source shows (a broken ToUnicode map).
-                    shown = {
-                        n
-                        for n in pages
-                        if any(
-                            pdf_ocr.partially_shows(unowned(n, loc), value)
-                            for loc in (*locators(n), *pixel_reads(n))
-                        )
+                    # A list value: each member too. A page showing part of ONE member
+                    # shares too short a run with the joined digits to be named by the
+                    # whole list, and withholding only the pages the whole names would
+                    # publish it (CodeRabbit on likhit#150). Settled only when the whole,
+                    # or every member, is shown somewhere; else the value stays held.
+                    shows = {
+                        needle: {
+                            n
+                            for n in pages
+                            if any(
+                                pdf_ocr.partially_shows(unowned(n, loc), needle)
+                                for loc in (*locators(n), *pixel_reads(n))
+                            )
+                        }
+                        for needle in needles
                     }
+                    settled = all(
+                        shows[v] or (ps and all(shows[p] for p in ps))
+                        for v, ps in shapes
+                    )
+                    shown = set().union(*shows.values()) if settled else set()
                 if shown:
                     withhold |= shown
                     withheld_for += occurrences
@@ -1751,10 +1864,35 @@ def _apply_unplaced_fallback(
     ]
 
 
+def _guided_residue(
+    loc: pdf_ocr.Locator, guided: list[tuple[str, str]]
+) -> list[tuple[int, int]]:
+    """Exact reads of the transcript's removed values on a re-read: spans of ``loc``.
+
+    A list value (:func:`pdf_ocr.composite_parts`) is looked for whole AND part by part:
+    it may have been placed part by part, and a further print of one member alone is as
+    readable as the list (pr-agent on likhit#150). Each span once.
+    """
+
+    return sorted(
+        {
+            span
+            for kind, value in guided
+            for needle in (value, *(pdf_ocr.composite_parts(kind, value) or ()))
+            for span in pdf_ocr.locate_value(loc, needle, approximate=False)
+        }
+    )
+
+
 def _residue_pass(
-    data: bytes, raster_pages: set[int], mode: RedactionMode, report: PdfRedactionReport
+    data: bytes,
+    raster_pages: set[int],
+    mode: RedactionMode,
+    report: PdfRedactionReport,
+    guided: list[tuple[str, str]] | None = None,
 ) -> bytes:
-    """Re-read every raster page of the WRITTEN bytes; burn whatever the rules still find.
+    """Re-read every raster page of the WRITTEN bytes; burn whatever the rules still find,
+    and every exact read of a value the transcript removes (``guided``, every distinct form).
 
     🛑 **On the saved file, not the in-memory document.** Re-encoding a changed scan alters
     what OCR reads, and so does every box already drawn (segmentation changes around it).
@@ -1762,8 +1900,15 @@ def _residue_pass(
     first pass had missed (wallet and mobile numbers in transaction tables, IMEIs, e-mail
     IDs), all on pages with no transcript. Up to :data:`RESIDUE_ROUNDS` rounds; anything
     still found after that refuses the document.
+
+    The transcript's values too: with an unanchored transcript a value already placed
+    elsewhere is not looked for again, so a further print that the first OCR read garbled
+    got no box -- and the re-read of the saved file read it exactly (JAW-167: an AG charge
+    sheet whose rasterised page still showed four account numbers; the caller's own
+    re-read refused it).
     """
 
+    guided = guided or []
     pending = set(raster_pages)
     for round_number in range(1, RESIDUE_ROUNDS + 1):
         if not pending:
@@ -1776,6 +1921,8 @@ def _residue_pass(
                 boxes = _record_targets(
                     loc, page, mode, report, f"page_residue_{round_number}"
                 )
+                for start, end in _guided_residue(loc, guided):
+                    boxes += pdf_ocr.span_rects(loc, start, end)
                 if boxes:
                     _burn(page, boxes)
                     report.residue_boxes += len(boxes)
@@ -1789,10 +1936,11 @@ def _residue_pass(
     with fitz.open(stream=data, filetype="pdf") as doc:
         for number in sorted(pending):
             loc = pdf_ocr.ocr_char_locator(doc[number])
-            residue = _targets(loc.text, mode, Counter())
+            residue = len(_targets(loc.text, mode, Counter()))
+            residue += len(_guided_residue(loc, guided))
             if residue:
                 raise ValueError(
-                    f"verification failed: OCR still reads {len(residue)} value(s) on page "
+                    f"verification failed: OCR still reads {residue} value(s) on page "
                     f"{number + 1} after {RESIDUE_ROUNDS} residue rounds"
                 )
     return data
@@ -2088,6 +2236,7 @@ def redact_pdf(
                 raster_pages,
                 changed_pages,
                 report,
+                frozenset(n for n, c in classes.items() if c is PageClass.LEGACY),
             )
 
         # Rule 3. After the pages, because adding redaction annotations puts entries in the
@@ -2115,7 +2264,9 @@ def redact_pdf(
         data = doc.tobytes(garbage=4, deflate=True, deflate_images=True)
 
     if raster_pages:
-        data = _residue_pass(data, raster_pages, mode, report)
+        data = _residue_pass(
+            data, raster_pages, mode, report, guidance.all_values(report.pages)
+        )
     _verify(data, mode, frozenset(vector_pages), frozenset(raster_pages))
 
     assert destination is not None

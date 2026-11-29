@@ -406,11 +406,32 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
         "OCR re-reads of the written file before refusing. The JAW-167 corpus needed a second round on 2 of 255 raster pages (a box changes the segmentation of its line) and never a third",
     ),
     (
+        "likhit/privacy/pdf.py",
+        "EXPOSED_VALUE_ROUNDS",
+    ): (
+        3,
+        "removal passes over one Unicode page: the rules' hits, then what removal exposes (a second number on the next line now right after the label). Two for the split line on special.076-cr-0222 (JAW-167), one more for a list of three; the same three rounds JawafdehiAPI's residue rasteriser runs",
+    ),
+    (
         "likhit/privacy/redact_tables.py",
         "HEADER_CIT_MIN_DIGITS",
     ): (
         4,
         "digit floor for a citizenship number under a citizenship COLUMN HEADER: old certificates run to five digits (ओखलढुंगा register, JAW-167), below the seven a same-row label needs; four keeps two- and three-digit serials and share counts out",
+    ),
+    (
+        "likhit/privacy/pdf_ocr.py",
+        "CELL_GAP_HEIGHTS",
+    ): (
+        0.8,
+        "two glyphs on one printed row this many glyph heights apart are in two table cells, whatever the text layer puts between them: on the JAW-167 group C court orders (probe_split2.py, shapes only) the gap across a separator inside one value or list ('/', ', ') measured 0.3-0.7 heights, while a digit in the next cell of the same row sat 1.0-13 heights away",
+    ),
+    (
+        "likhit/privacy/pdf_ocr.py",
+        "SPLIT_MANY_MIN_DIGITS",
+    ): (
+        8,
+        "fewest digits before a value may be split over lines or cells more than once (then up to n // 4 splits): eight digits spelled exactly, in order, across three or more fragments is not a coincidence, while a 6-7 digit value keeps the single wrap it had (JAW-167 group C: 16-17 digit accounts and 10-digit mobiles in narrow table cells)",
     ),
     (
         "likhit/privacy/pdf_ocr.py",
