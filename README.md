@@ -400,18 +400,19 @@ exact match places holds the document as above). With it:
 - **Text layer only** (both levels): a value whose page is unknown that **no** read of any
   page shows any part of (OCR of every page's original render, vector pages' glyph maps)
   but that the original **text layer** carries -- found there by the same fuzzy search, at
-  a spot where the original page shows no ink (white text, invisible text over a blank part
-  of a scan) -- clears the document by **rasterising every page and dropping the text
+  a spot where the original page shows no ink (white or invisible text), on a page that is
+  not a scan -- clears the document by **rasterising every page and dropping the text
   layer**: no picture shows the value, so a document of pictures cannot carry it. The
   journal lists it in `text_layer_dropped` (`fallback`: `rasterised_all_text_layer_dropped`)
-  and the pages turned from text into renders in `rasterised_all_pages`. A text-layer print
-  over ink (a scanner's invisible OCR layer on printed digits our OCR could not read) still
-  holds (`text layer prints it over ink`): a reader may see it in the picture. Nothing is
-  rasterised while any other value still holds the document.
+  and the pages turned from text into renders in `rasterised_all_pages`. It still holds when
+  the print is visible (any off-white ink at its glyphs, e.g. a legacy-font or light-gray
+  number our OCR could not read: `text layer prints it over ink`) and when it is a scan's
+  text layer, which was read from the picture and so proves nothing about it (`text layer of
+  a scanned page`). Nothing is rasterised while any other value still holds the document.
 
 The journal lists `fallback_lines` and `withheld_pages` (kind and masked shape, never the
 value), and each `unplaced` row that still holds says why in `fallback` (`no line matches`,
-`no creditable line match`, `no page shows part of it`, `text layer prints it over ink`, `every page would be withheld`, `blank page`). Every page the fallback changes is a raster page afterwards, so the post-save OCR
+`no creditable line match`, `no page shows part of it`, `text layer prints it over ink`, `text layer of a scanned page`, `every page would be withheld`, `blank page`). Every page the fallback changes is a raster page afterwards, so the post-save OCR
 residue loop and the verification of the written file gate the result exactly as before.
 
 Measured on 23 archive PDFs (439 pages: AG charge sheets, CIAA press releases, OAG reports;

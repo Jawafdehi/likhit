@@ -15,12 +15,12 @@ This file starts at 0.1.8. For earlier releases, see the
 
 - **`unplaced_fallback`: values only the text layer carries** (JAW-167; either level). A
   value with no known page that no page read shows any part of, but that the original
-  text layer carries where the page shows no ink (white or invisible text over blank
-  paper), no longer holds the document: every page is rasterised and the text layer
+  text layer carries where the page shows no ink (white or invisible text) on a page that
+  is not a scan, no longer holds the document: every page is rasterised and the text layer
   dropped (`text_layer_dropped`, reason `rasterised_all_text_layer_dropped`;
-  `rasterised_all_pages`). A text-layer print over ink still holds (`text layer prints it
-  over ink`), as does a document another value holds; the residue loop and the output
-  verification still gate publishing.
+  `rasterised_all_pages`). A visible print still holds (`text layer prints it over ink`),
+  so does a scan's text layer (`text layer of a scanned page`) and a document another
+  value holds; the residue loop and the output verification still gate publishing.
 
 - **`redact_pdf(..., unplaced_fallback="line"|"page")` / `likhit-redact pdf
   --unplaced-fallback`** (JAW-167; needs `ocr=True`, default off). Instead of holding a

@@ -522,39 +522,43 @@ def test_a_scan_whose_text_layer_survives_stripping_is_rasterised(tmp_path, stub
 
 
 # ------------------------------------- a value only the text layer carries: rasterise all
-# What a scanner's (or converter's) text layer holds that the picture does not: the
-# citizenship number in ASCII, invisible (render mode 3), over a blank part of the scan.
+# The value in ASCII, as a text layer may carry it where the page shows nothing.
 HIDDEN = "ID 12-34-56-78901"
+# A legacy-font (Preeti keystroke) line: the page is flattened and read by OCR only.
+PREETI_LINE = ";Dks{ g+= (*%!@#$%^&"
 
 
-def _scan_with_layer(lines, read_as, layer, at):
-    """A scan of ``lines`` (stub OCR reads ``read_as``) carrying ``layer`` as invisible
-    text at ``at``."""
-
-    data, loc = _scan_read_as(lines, read_as)
-    scan = fitz.open("pdf", data)
-    scan[0].insert_text(at, layer, fontname="helv", fontsize=9, render_mode=3)
-    return scan, loc
+def _plain_read() -> Locator:
+    text, rects = pdf_module.page_glyph_map(_vector_page_doc([PLAIN_LINE])[0])
+    return Locator(text, rects, ocr=True)
 
 
-def _two_pages_with_hidden_value(tmp_path, stub_ocr):
-    scan, loc = _scan_with_layer([PLAIN_LINE], [PLAIN_LINE], HIDDEN, (72, 300))
-    plain = _vector_page_doc([PLAIN_LINE])
-    src = tmp_path / "two.pdf"
-    _pages(scan, plain).save(src)
-    vtext, vrects = pdf_module.page_glyph_map(plain[0])
-    vloc = Locator(vtext, vrects, ocr=True)
-    stub_ocr(
-        lambda page, _n: _read_what_is_visible(page, loc if page.number == 0 else vloc)
-    )
+def _legacy_doc(**value_style) -> fitz.Document:
+    """A legacy-font page (flattened, OCR reads only PLAIN_LINE) whose text layer also
+    carries :data:`HIDDEN` drawn with ``value_style``, then a Unicode text page."""
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 90), PREETI_LINE, fontname="helv", fontsize=14)
+    page.insert_text((72, 300), HIDDEN, fontname="helv", fontsize=9, **value_style)
+    return _pages(doc, _vector_page_doc([PLAIN_LINE]))
+
+
+def _save_legacy(tmp_path, stub_ocr, **value_style):
+    src = tmp_path / "legacy.pdf"
+    _legacy_doc(**value_style).save(src)
+    stub_ocr(_plain_read())
     return src
+
+
+WHITE = {"color": (1, 1, 1)}
 
 
 @pytest.mark.parametrize("level", ["line", "page"])
 def test_a_value_only_the_text_layer_carries_rasterises_every_page(
     tmp_path, stub_ocr, level
 ):
-    src = _two_pages_with_hidden_value(tmp_path, stub_ocr)
+    src = _save_legacy(tmp_path, stub_ocr, **WHITE)
     out = tmp_path / "out.pdf"
 
     report = _redact(src, out, transcript=TRANSCRIPT, unplaced_fallback=level)
@@ -563,7 +567,8 @@ def test_a_value_only_the_text_layer_carries_rasterises_every_page(
     assert [(u["page"], u["fallback"]) for u in report.text_layer_dropped] == [
         (None, pdf_module.RASTERISED_ALL)
     ]
-    # Page 2 was text; page 1 was already a scan (its text layer stripped).
+    # Page 2 was text; page 1 was already flattened.
+    assert report.pages_by_path["flatten"] == 1
     assert report.rasterised_all_pages == [2]
     assert report.as_dict()["text_layer_dropped"] == report.text_layer_dropped
     with fitz.open(out) as doc:
@@ -574,75 +579,67 @@ def test_a_value_only_the_text_layer_carries_rasterises_every_page(
     assert _black_share(out, fitz.Rect(72, 76, 200, 94), page_no=1) > 0.02
 
 
-def test_without_the_fallback_a_text_layer_only_value_still_holds(tmp_path, stub_ocr):
-    src = _two_pages_with_hidden_value(tmp_path, stub_ocr)
-    with pytest.raises(ValueError, match="could not be placed"):
-        _redact(src, tmp_path / "out.pdf", transcript=TRANSCRIPT)
-
-
-def test_a_text_layer_value_over_ink_no_read_shows_still_holds(tmp_path, stub_ocr):
-    # The scan PRINTS the value and its invisible OCR layer sits on it, but our OCR reads
-    # nothing like it: a reader may still see it in the picture, so no rasterising.
-    scan, loc = _scan_with_layer(
-        [PLAIN_LINE, CIT_LINE], [PLAIN_LINE, PLAIN_LINE], HIDDEN, (72, 118)
-    )
-    src = tmp_path / "scan.pdf"
-    scan.save(src)
-    stub_ocr(loc)
-    dry = _redact(
-        src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="line"
-    )
-    assert [u["fallback"] for u in dry.unplaced] == ["text layer prints it over ink"]
-    assert dry.rasterised_all_pages == [] and dry.text_layer_dropped == []
-    with pytest.raises(ValueError, match="could not be placed"):
-        _redact(
-            src, tmp_path / "o.pdf", transcript=TRANSCRIPT, unplaced_fallback="page"
-        )
-
-
-def test_white_text_counts_as_invisible(tmp_path, stub_ocr):
-    data, loc = _scan_read_as([PLAIN_LINE], [PLAIN_LINE])
-    scan = fitz.open("pdf", data)
-    scan[0].insert_text((72, 300), HIDDEN, fontname="helv", fontsize=9, color=(1, 1, 1))
-    src = tmp_path / "scan.pdf"
-    scan.save(src)
-    stub_ocr(loc)
+def test_invisible_render_mode_text_counts_as_invisible(tmp_path, stub_ocr):
+    src = _save_legacy(tmp_path, stub_ocr, render_mode=3)
     report = _redact(
         src, tmp_path / "out.pdf", transcript=TRANSCRIPT, unplaced_fallback="page"
     )
     assert report.unplaced == [] and len(report.text_layer_dropped) == 1
 
 
+def test_without_the_fallback_a_text_layer_only_value_still_holds(tmp_path, stub_ocr):
+    src = _save_legacy(tmp_path, stub_ocr, **WHITE)
+    with pytest.raises(ValueError, match="could not be placed"):
+        _redact(src, tmp_path / "out.pdf", transcript=TRANSCRIPT)
+
+
+@pytest.mark.parametrize("gray", [0.0, 0.7])
+def test_a_visible_text_layer_print_no_read_shows_still_holds(tmp_path, stub_ocr, gray):
+    # The page PRINTS the value (black, or a light gray a reader still makes out), but
+    # OCR reads nothing like it: rasterising would publish it.
+    src = _save_legacy(tmp_path, stub_ocr, color=(gray, gray, gray))
+    dry = _redact(
+        src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="page"
+    )
+    assert [u["fallback"] for u in dry.unplaced] == ["text layer prints it over ink"]
+    assert dry.rasterised_all_pages == [] and dry.text_layer_dropped == []
+    with pytest.raises(ValueError, match="could not be placed"):
+        _redact(
+            src, tmp_path / "o.pdf", transcript=TRANSCRIPT, unplaced_fallback="line"
+        )
+
+
+@pytest.mark.parametrize("at", [(72, 118), (72, 300)])
+def test_a_scans_text_layer_never_clears_a_value(tmp_path, stub_ocr, at):
+    # The scan prints the value at y=118 and our OCR misses it. Its invisible OCR layer
+    # carries it either over the print or displaced onto blank paper: a scan's text layer
+    # was read FROM the picture, so it is no evidence the picture lacks the value.
+    data, loc = _scan_read_as([PLAIN_LINE, CIT_LINE], [PLAIN_LINE, PLAIN_LINE])
+    scan = fitz.open("pdf", data)
+    scan[0].insert_text(at, HIDDEN, fontname="helv", fontsize=9, render_mode=3)
+    src = tmp_path / "scan.pdf"
+    scan.save(src)
+    stub_ocr(loc)
+    dry = _redact(
+        src, None, dry_run=True, transcript=TRANSCRIPT, unplaced_fallback="page"
+    )
+    assert [u["fallback"] for u in dry.unplaced] == ["text layer of a scanned page"]
+    assert dry.rasterised_all_pages == [] and dry.text_layer_dropped == []
+
+
 def test_another_held_value_means_nothing_is_rasterised(tmp_path, stub_ocr):
-    # One value only the text layer carries, another the page prints under its layer:
-    # the second holds the document, so rasterising would buy nothing.
-    scan, loc = _scan_with_layer(
-        [PLAIN_LINE, CIT_LINE], [PLAIN_LINE, PLAIN_LINE], HIDDEN, (72, 118)
-    )
-    scan[0].insert_text(
-        (72, 300), "Mob 9851234567", fontname="helv", fontsize=9, render_mode=3
-    )
-    plain = _vector_page_doc([PLAIN_LINE])
-    src = tmp_path / "two.pdf"
-    _pages(scan, plain).save(src)
-    vtext, vrects = pdf_module.page_glyph_map(plain[0])
-    vloc = Locator(vtext, vrects, ocr=True)
-    stub_ocr(
-        lambda page, _n: _read_what_is_visible(page, loc if page.number == 0 else vloc)
-    )
-    both = f"{TRANSCRIPT}सम्पर्क नं. ९८५१२३४५६७\n"
+    # One value only the text layer carries; another no page shows at all holds the
+    # document anyway, so rasterising would buy nothing.
+    src = _save_legacy(tmp_path, stub_ocr, **WHITE)
+    both = f"{TRANSCRIPT}सम्पर्क नं. ९८०९९८८७७६\n"
     dry = _redact(src, None, dry_run=True, transcript=both, unplaced_fallback="page")
-    assert sorted(u["fallback"] for u in dry.unplaced) == [
-        "no page shows part of it",
-        "text layer prints it over ink",
-    ]
+    assert [u["fallback"] for u in dry.unplaced] == ["no page shows part of it"] * 2
     assert dry.rasterised_all_pages == [] and dry.text_layer_dropped == []
 
 
 def test_the_residue_check_still_gates_a_rasterised_document(tmp_path, stub_ocr):
-    scan, loc = _scan_with_layer([PLAIN_LINE], [PLAIN_LINE], HIDDEN, (72, 300))
-    src = tmp_path / "scan.pdf"
-    scan.save(src)
+    src = _save_legacy(tmp_path, stub_ocr, **WHITE)
+    loc = _plain_read()
     # A mobile sharing no run of digits with the hidden value (or it names the page).
     extra = "\nमोबाइल नं. ९८०९९८८७७६"
     somewhere = fitz.Rect(72, 400, 80, 410)

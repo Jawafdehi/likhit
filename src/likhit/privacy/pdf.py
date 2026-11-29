@@ -1076,12 +1076,13 @@ RASTERISED_ALL = "rasterised_all_text_layer_dropped"
 
 #: A pixel of the original page's render at or below this gray level is ink (0 black,
 #: 255 white) when deciding whether the text layer prints a value where the page shows
-#: nothing (``_text_layer_only``).
-INVISIBLE_INK_LEVEL = 128
+#: nothing (``_text_layer_only``). Anything visibly off-white counts: light-gray or
+#: coloured print a reader can still make out must not pass as blank paper.
+INVISIBLE_INK_LEVEL = 224
 #: The share of ink pixels inside a text-layer value's glyph boxes above which the page
-#: may SHOW that value (a scanner's invisible OCR layer over printed digits). Digits fill
-#: well over a tenth of their boxes; white or off-page text leaves 0.
-INVISIBLE_INK_SHARE = 0.01
+#: may SHOW that value (a scanner's invisible OCR layer over printed digits). Fail closed:
+#: a few pixels per glyph box (scan speckle) already hold the document.
+INVISIBLE_INK_SHARE = 0.002
 
 #: What a withheld page says, in Nepali and English.
 WITHHELD_PAGE_TEXT = (
@@ -1149,10 +1150,14 @@ def _text_layer_only(
     The value must be found in some page's original text layer (its glyph map, the
     fallback's fuzzy search) -- evidence that the transcript took it from there rather
     than from a picture our OCR cannot read -- and every such print must sit where the
-    original page shows no ink (:data:`INVISIBLE_INK_SHARE`): white text, text outside
-    the page box, text under an opaque blank image. A scanner's invisible OCR layer over
-    printed digits fails that test: the picture there may show the value to a reader even
-    though no OCR read did, so it stays held.
+    original page shows no ink (:data:`INVISIBLE_INK_SHARE`): white text, invisible text,
+    text under an opaque blank image. A visible print our OCR could not read (a legacy
+    font, light-gray print) fails that test and stays held: rasterising would publish it.
+
+    🛑 **Never on a scanned page** (:func:`_is_image_page`): a scan's text layer was read
+    FROM its picture, so it is no evidence the picture lacks the value -- an OCR layer
+    displaced onto blank paper would pass the ink test while the scan prints the value
+    elsewhere. Such a print holds the document (``text layer of a scanned page``).
     """
 
     prints = 0
@@ -1163,6 +1168,8 @@ def _text_layer_only(
         spans = pdf_ocr.relocate_value(loc, value, exclude=exclude)
         if not spans:
             continue
+        if _is_image_page(page):
+            return "text layer of a scanned page"
         whole = _unrotated_rect(page)
         rotation = page.rotation
         page.set_rotation(0)
@@ -1218,7 +1225,8 @@ def _apply_unplaced_fallback(
     3. **Text layer only** (either level). A value whose page is unknown and that NO
        read of any page -- the OCR reads of every page's original render, and the
        vector pages' glyph maps -- shows any part of, but that the original text layer
-       carries where the page shows no ink (:func:`_text_layer_only`): every page is
+       carries where the page shows no ink, and never on a scanned page
+       (:func:`_text_layer_only`): every page is
        rasterised and the text layer dropped. The output is pictures only and no
        picture shows the value, so it cannot carry it
        (``report.text_layer_dropped``, ``report.rasterised_all_pages``, reason
