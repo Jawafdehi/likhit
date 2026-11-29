@@ -769,17 +769,29 @@ def _splits_one_value(loc: Locator, i: int, j: int) -> bool:
     return gap.strip() == "" and gap.count("\n") <= 2 and _cell_boundary(loc, i, j)
 
 
-def _neighbour_line_run(text: str, at: int) -> int:
-    """Digits on the line holding ``text[at]`` (a neighbouring digit), when that line is
-    nothing but a number fragment: only digits and separators on it. 0 when the line
-    carries anything else (a label, a word): then it is not a column of numbers."""
+def _sibling_number_lines(text: str, at: int, after: bool, lengths: list[int]) -> bool:
+    """Whether the lines next to a wrapped match are ANOTHER number wrapped the same way.
 
-    line_start = text.rfind("\n", 0, at) + 1
-    line_end = text.find("\n", at)
-    line = text[line_start : len(text) if line_end < 0 else line_end]
-    if not line.strip() or not _SEPARATORS.fullmatch(re.sub(r"[0-9०-९]", "", line)):
-        return 0
-    return len(_digits(line))
+    ``at`` is the neighbouring digit (on the first line past the match, on the side
+    ``after`` says); ``lengths`` the digit counts of the match's own fragments, line by
+    line. True when the ``len(lengths)`` lines starting there (going away from the match)
+    are nothing but number fragments -- digits and separators -- with exactly those
+    digit counts: a column of numbers in a narrow cell (`98512` / `34567` / `98412` /
+    `34567`). A longer number's tail (`98512` / `34567` / `89012`, then text) is not.
+    """
+
+    lines = text.split("\n")
+    here = text.count("\n", 0, at)
+    k = len(lengths)
+    block = lines[here : here + k] if after else lines[here - k + 1 : here + 1]
+    if len(block) != k or (not after and here - k + 1 < 0):
+        return False
+    for line, length in zip(block, lengths):
+        if not line.strip() or not _SEPARATORS.fullmatch(re.sub(r"[0-9०-९]", "", line)):
+            return False
+        if len(_digits(line)) != length:
+            return False
+    return True
 
 
 def _email_pattern(needle: str) -> str:
@@ -914,12 +926,12 @@ def locate_value(
         #
         # One exception for a wrap: a COLUMN of numbers each wrapped the same way
         # (`98512` / `34567` / `98412` / `34567`, a narrow table cell). There the
-        # neighbouring lines are whole fragments of other numbers, each at least as
-        # long as this value's shortest fragment; a stray tail (`98512` / `34567` /
-        # `7`) is shorter, and still glues.
+        # neighbouring lines are, line for line, another number with this value's
+        # fragment lengths (:func:`_sibling_number_lines`); a longer number's tail
+        # (`98512` / `34567` / `7`, or `/ 89012` then text) is not, and still glues.
         starts = [a] + [i + 1 for i in splits]
         ends = [*splits, b - 1]
-        shortest = min(hi - lo + 1 for lo, hi in zip(starts, ends))
+        lengths = [hi - lo + 1 for lo, hi in zip(starts, ends)]
         neighbours = []
         if a > 0:
             neighbours.append((index[a - 1], index[a]))
@@ -936,7 +948,10 @@ def locate_value(
             if _wraps_one_value(gap):
                 # `98000` / `00001` / `7`: a longer number -- unless the neighbour is a
                 # whole line's fragment of another number in a column.
-                if _neighbour_line_run(loc.text, far) >= shortest:
+                if all(
+                    _wraps_one_value(loc.text[index[i] + 1 : index[i + 1]])
+                    for i in splits
+                ) and _sibling_number_lines(loc.text, far, far > index[a], lengths):
                     continue
                 return False
             if _joins_one_value(gap):
