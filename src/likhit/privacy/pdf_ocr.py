@@ -119,11 +119,18 @@ class Locator:
 
     ``ocr`` marks a locator read off a render: its boxes are padded and grown when burned,
     and approximate digit matching is allowed on it. A glyph map is exact and gets neither.
+
+    ``shown`` marks a glyph map whose characters are VISIBLE ink of a vector page that is
+    about to be rasterised (a legacy-font page decoded glyph by glyph, see
+    :func:`likhit.privacy.pdf.legacy_glyph_map`): like an OCR read, its exact matches may
+    credit a guided value as placed (:func:`place_guided_values`). A glyph map of a scan
+    is never ``shown``: there the picture, not the text layer, is what a reader sees.
     """
 
     text: str
     rects: list
     ocr: bool
+    shown: bool = False
 
 
 def tesseract_available(lang: str = "nep") -> bool:
@@ -1345,7 +1352,10 @@ def place_guided_values(
     # 🛑 Placement CREDIT comes only from what the page shows. On a scan the glyph layer
     # (a stale or junk OCR overlay) may put a value where the picture does not; its
     # matches still get boxes, but only a read of the pixels can prove a value placed.
-    credit = [loc for loc in locators if loc.ocr] or locators
+    # A `shown` glyph map is the visible ink of a vector page (its glyphs ARE the
+    # picture), so it credits too -- combined with the OCR read print by print, never
+    # summed (`GuidedNeeds.combine`).
+    credit = [loc for loc in locators if loc.ocr or loc.shown] or locators
     # 🛑 Grouped by what MATCHING sees, not by the raw string: `9851234567` and
     # `९८५-१२३-४५६७` are one needle to locate_value, so as two groups each would credit
     # the same single occurrence on the page and a garbled second copy would pass.

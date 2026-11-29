@@ -386,6 +386,13 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf.py",
+        "INVISIBLE_SPAN_LEVEL",
+    ): (
+        250,
+        "a span drawn this light or lighter on every RGB channel (0-255) is white text on white paper, not ink: the decoded legacy glyph map, which credits placement, masks it. The same 250 the ink test of likhit #148 drew its line at (anything but near-pure white is ink)",
+    ),
+    (
+        "likhit/privacy/pdf.py",
         "RESIDUE_ROUNDS",
     ): (
         2,
