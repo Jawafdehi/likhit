@@ -762,6 +762,14 @@ def _merge_rects(rects: list[fitz.Rect]) -> list[fitz.Rect]:
     return merged
 
 
+#: Removal passes over one Unicode page: the rules' hits, then the hits that removal
+#: exposes (a second value on the next line that now sits right after the label:
+#: `ना.प्र.नं. ११११११,` ⏎ `२२२२२२`). The same three rounds JawafdehiAPI's residue
+#: rasteriser runs on the same shape (``residue_raster.KNOWN_VALUE_ROUNDS``): the split
+#: line needs two, a list of three one more.
+EXPOSED_VALUE_ROUNDS = 3
+
+
 def _redact_page(
     page: fitz.Page,
     mode: RedactionMode,
@@ -776,64 +784,75 @@ def _redact_page(
 
     ``extra`` are boxes for guided values (see :mod:`likhit.privacy.pdf_ocr`) that were placed
     on this page's glyph map; they are burned in the same ``apply_redactions`` call.
+
+    The page is then read again, and what the rules find only now -- a value split over
+    two lines, exposed once the first is gone -- is removed too, up to
+    :data:`EXPOSED_VALUE_ROUNDS` passes in all. Otherwise :func:`_verify` finds it on the
+    output and refuses the document (the caller's fallback was to rasterise the page, and
+    a rasterised page must then have every transcript value read back by OCR).
     """
 
-    text, rects = page_glyph_map(page)
-    targets = _targets(text, mode, report.counters)
-    if not targets and not extra:
-        return 0
-
-    to_redact: list[fitz.Rect] = []
-    for target in targets:
-        # 🛑 **The synthetic line separator is not an unplaceable glyph.** `page_glyph_map`
-        # inserts `"\n"` with a `None` rect between lines; it is in the text so the patterns
-        # can see line structure, and it has no glyph *by construction*. Counting it as a
-        # character this pass "could not place" refused any value that wrapped -- which the
-        # same module's docstring advertises as supported -- and refused the whole
-        # **document** for it. An English date makes that routine rather than exotic:
-        # `Date of Birth: 27 August 1979` carries two mandatory spaces, so any column break
-        # inside it tripped the guard.
-        #
-        # The guard itself is unchanged in substance: every character that *does* have a
-        # glyph must carry a rectangle, or the value is one this pass would report as
-        # removed while leaving it in the file.
-        span: list[fitz.Rect] = []
-        unplaceable = 0
-        for index in range(target.start, target.end):
-            rect = rects[index]
-            if rect is not None:
-                span.append(rect)
-            elif text[index] != "\n":
-                unplaceable += 1
-        if unplaceable:
-            raise ValueError(
-                f"page {page.number + 1}: {unplaceable} of "
-                f"{target.end - target.start} characters of a {target.kind} value have no "
-                "glyph rectangle; refusing rather than reporting a value as removed that "
-                "this pass could not place"
+    removed = 0
+    pending = list(extra or ())
+    for round_number in range(EXPOSED_VALUE_ROUNDS):
+        text, rects = page_glyph_map(page)
+        targets = _targets(text, mode, report.counters)
+        if not targets and not pending:
+            break
+        surface = "page" if round_number == 0 else "page_exposed"
+        to_redact: list[fitz.Rect] = []
+        for target in targets:
+            # 🛑 **The synthetic line separator is not an unplaceable glyph.**
+            # `page_glyph_map` inserts `"\n"` with a `None` rect between lines; it is in
+            # the text so the patterns can see line structure, and it has no glyph *by
+            # construction*. Counting it as a character this pass "could not place"
+            # refused any value that wrapped -- which the same module's docstring
+            # advertises as supported -- and refused the whole **document** for it. An
+            # English date makes that routine rather than exotic: `Date of Birth: 27
+            # August 1979` carries two mandatory spaces, so any column break inside it
+            # tripped the guard.
+            #
+            # The guard itself is unchanged in substance: every character that *does*
+            # have a glyph must carry a rectangle, or the value is one this pass would
+            # report as removed while leaving it in the file.
+            span: list[fitz.Rect] = []
+            unplaceable = 0
+            for index in range(target.start, target.end):
+                rect = rects[index]
+                if rect is not None:
+                    span.append(rect)
+                elif text[index] != "\n":
+                    unplaceable += 1
+            if unplaceable:
+                raise ValueError(
+                    f"page {page.number + 1}: {unplaceable} of "
+                    f"{target.end - target.start} characters of a {target.kind} value "
+                    "have no glyph rectangle; refusing rather than reporting a value as "
+                    "removed that this pass could not place"
+                )
+            to_redact.extend(_merge_rects(span))
+            report.span_shapes.append(
+                {
+                    "surface": surface,
+                    "page": page.number + 1,
+                    "kind": target.kind,
+                    "value_chars_removed": target.end - target.start,
+                    "value_digit_count": target.digit_count,
+                    "value_had_separators": target.had_separators,
+                }
             )
-        to_redact.extend(_merge_rects(span))
-        report.span_shapes.append(
-            {
-                "surface": "page",
-                "page": page.number + 1,
-                "kind": target.kind,
-                "value_chars_removed": target.end - target.start,
-                "value_digit_count": target.digit_count,
-                "value_had_separators": target.had_separators,
-            }
-        )
 
-    to_redact.extend(extra or ())
-    # 🛑 Every annotation first, then ONE apply_redactions for the page. Applying per
-    # annotation is the documented performance trap and the usual cause of a loop that
-    # redacts only its last iteration.
-    for rect in to_redact:
-        page.add_redact_annot(rect, fill=REDACTION_FILL)
-    page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
-
-    report.rects_applied += len(to_redact)
-    return len(targets)
+        to_redact.extend(pending)
+        pending = []
+        # 🛑 Every annotation first, then ONE apply_redactions per pass. Applying per
+        # annotation is the documented performance trap and the usual cause of a loop
+        # that redacts only its last iteration.
+        for rect in to_redact:
+            page.add_redact_annot(rect, fill=REDACTION_FILL)
+        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
+        report.rects_applied += len(to_redact)
+        removed += len(targets)
+    return removed
 
 
 def _scrub_document_metadata(doc: fitz.Document) -> None:

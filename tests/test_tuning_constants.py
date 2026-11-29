@@ -406,6 +406,13 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
         "OCR re-reads of the written file before refusing. The JAW-167 corpus needed a second round on 2 of 255 raster pages (a box changes the segmentation of its line) and never a third",
     ),
     (
+        "likhit/privacy/pdf.py",
+        "EXPOSED_VALUE_ROUNDS",
+    ): (
+        3,
+        "removal passes over one Unicode page: the rules' hits, then what removal exposes (a second number on the next line now right after the label). Two for the split line on special.076-cr-0222 (JAW-167), one more for a list of three; the same three rounds JawafdehiAPI's residue rasteriser runs",
+    ),
+    (
         "likhit/privacy/redact_tables.py",
         "HEADER_CIT_MIN_DIGITS",
     ): (

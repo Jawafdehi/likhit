@@ -347,3 +347,22 @@ def test_the_residue_read_looks_for_each_member_of_a_list_too():
     guided = [("PASSPORT-NO", "१२३४५६७, २३४५६७८९")]
     spans = pdf_module._guided_residue(loc, guided)
     assert [loc.text[s:e] for s, e in spans] == ["१२३४५६७"]
+
+
+def test_a_value_exposed_by_removing_the_one_before_it_is_removed_too(tmp_path):
+    # `ना.प्र.नं. ११११११,` ⏎ `२२२२२२`: the rules see the first number only; once it is
+    # gone the second sits right after the label, and verification read it on the output
+    # and refused the document (special.076-cr-0222, JAW-167). The page is read again.
+    from tests.test_privacy_pdf_ocr import _vector_page_doc
+
+    src = tmp_path / "in.pdf"
+    out = tmp_path / "out.pdf"
+    _vector_page_doc(["ना.प्र.नं. ११११११,", "२२२२२२ बुझेको"]).save(src)
+
+    report = redact_pdf(src, out, mode=RedactionMode.STRICT)
+
+    assert report.values_removed == 2
+    assert [s["surface"] for s in report.span_shapes] == ["page", "page_exposed"]
+    with fitz.open(out) as doc:
+        text = doc[0].get_text()
+    assert "११११११" not in text and "२२२२२२" not in text

@@ -37,6 +37,11 @@ This file starts at 0.1.8. For earlier releases, see the
   numbers split into parts; a transcript value spanning a blank line splits into its
   blocks; a value under 3 digits with no address (a row number, a lone list word) is no
   longer guided -- it could never be placed and held the document forever.
+- **A value exposed by removing the one before it is removed too** (JAW-167). A Unicode
+  page is read again after its removal pass, up to `EXPOSED_VALUE_ROUNDS` (3) passes:
+  `ना.प्र.नं. ११११११,` ⏎ `२२२२२२` shows the rules the first number only, and the second
+  -- right after the label once the first is gone -- was then found by verification and
+  the document refused. Journalled as `span_shapes` surface `page_exposed`.
 - **`unplaced_fallback`: transcript surplus** (JAW-167). An unanchored transcript with
   more copies of a value than the document prints no longer holds the document when one
   copy was placed exactly and no read of any page shows any other part of it (never in a
