@@ -153,9 +153,27 @@ def introduced_by_document_id_label(text: str, start: int) -> bool:
 # Python's ``\w`` follows ``str.isalnum()``, and a Devanagari vowel sign is category ``Mn``
 # -- not alphanumeric -- so ``\b`` *succeeds* between `को` and `सम्पर्क` and `कोसम्पर्क` kept
 # matching. The script-range lookbehind is what actually holds there.
-_PHONE_LABEL_LATIN = r"mobile|cell(?:ular)?|phone|tel(?:ephone)?|contact|fax"
-_PHONE_LABEL_DEVA = r"सम्पर्क|मोबाइल|फोन|दूरभाष"
-_PHONE_LABEL_SUFFIX = r"(?:\s*(?:no\.?|number|#|नं\.?|नम्बर))?"
+#
+# 🛑 **The abbreviated and misspelt labels are where the leaks were** (JAW-167 pilot: 11 of
+# 884 sampled charge-sheet transcripts). `(मो.नं. ##########)` and `(मो.न. #########)` sit
+# after a party's name, OCR has misread the number into a shape that does not open 97/98,
+# so `MOBILE` cannot see it, and `मो.नं.` was not a label here, so nothing removed it.
+# The abbreviations need their dot (`मो.`, `फो.`, `टे.`): bare `मो`/`फो` start ordinary
+# words. `सं.` is deliberately absent -- it is संवत् (a year) as often as सम्पर्क.
+# `नं`/`न.` is matched with the conjunct `र्` the PDF glyph layer puts in front of it
+# (`र्नं.`), and the anusvara-less `न` needs its dot or a non-letter after it, so it never
+# takes the first letter of the next word.
+_PHONE_LABEL_LATIN = (
+    r"mobile|mob\b\.?|cell(?:ular)?|phone|ph\b\.?|tel(?:ephone)?|contact|fax"
+)
+_PHONE_LABEL_DEVA = (
+    r"सम्पर्क|मोबा(?:इ|ई|य)ल|मोवा(?:इ|ई)ल|टेलि(?:फ|फ़)ोन|टेली(?:फ|फ़)ोन|(?:फ|फ़)ोन|दूरभाष"
+    r"|(?:मो|फो|फ़ो|टे)\."
+)
+_PHONE_LABEL_SUFFIX = (
+    r"(?:[^\S\n]*(?:no\.?|number|#|नम्बर|नंबर"
+    r"|(?:र्)?न(?:ं)?\.?(?![\u0900-\u0963\u0970-\u097f])))?"
+)
 PHONE_LABEL = (
     rf"(?:\b(?:{_PHONE_LABEL_LATIN})"
     rf"|(?<![ऀ-ॿ])(?:{_PHONE_LABEL_DEVA}))"
@@ -183,14 +201,84 @@ PHONE_LABEL = (
 #: `फोन नं.:\n\n\n२०७५०१२३` redacted a *date* as a phone number. One break is required
 #: rather than zero, because the real case needs it -- the CIAA masthead prints
 #: `फोन नं.:` and its number on the following line.
-_LABEL_VALUE_GAP = r"[^\S\n]*[:ः]?[^\S\n]*\n?[^\S\n]*"
+_LABEL_VALUE_GAP = r"[^\S\n]*[:ः]?[^\S\n]*[-–]?[^\S\n]*\n?[^\S\n]*"
+
+# 🛑 **Any shape after a phone label, 6-15 digits -- but each widening has a reason and a
+# stop** (JAW-167). OCR misreads a mobile into a shape `MOBILE` refuses (`८४१…`, 8-11
+# digits), so after a label the shape itself is not checked. What the value may be:
+#
+# * one run of 6-15 digits, hyphens free between any two (`०१-४१२३४५६`, a misread
+#   `८४१२३४५६७`); the floor was 7 and is 6 because a dropped OCR digit makes a 7-digit
+#   landline 6;
+# * digit groups separated by single spaces ONLY when the groups cannot be a run plus the
+#   next figure: a first group opening 0/9 (area code, mobile prefix) followed by one group
+#   of 2-8 digits or two short ones (`०६१ ५२३४५६`, `९८४ १२३ ४५६७`), or the 3-3-4 / 4-3-3
+#   grouping a mobile is written in. A full run is taken by the first branch and stops
+#   there, so `९८४१२३४५६७ २०७५` keeps its year and `Phone: 2075 2076` is still no phone;
+# * a list -- more full numbers after `/` or `,` (`९८४…/९८५…`); :mod:`.contact` removes
+#   each item on its own.
+#
+# What it may not be, even after a phone label: a date (`२०८१/०१/०२`, `2081-01-02`), a
+# fiscal year (`०८१-०८२`), or a figure followed by a money or count word (`रु`, `लाख`,
+# `जना`). The value is an atomic group, so a refused tail is not retried shorter.
+_PD = f"[{ANY_DIGITS}]"
+#: The value ends here: no further digit, no hyphen-digit (`…345-6` is a longer value, not
+#: a phone plus a stray `-6`), and no decimal part or percent sign (a figure, not a phone).
+_PHONE_END = rf"(?!{_PD}|-{_PD}|\.{_PD}|[^\S\n]*%)"
+_PHONE_RUN = rf"{_PD}(?:-?{_PD}){{5,14}}{_PHONE_END}"
+#: The digit floor is spelled out per grouping, not checked by a lookahead: a lookahead
+#: counted digits past the end of what the branch consumed, so `Phone: 0 12 3 456` let the
+#: two-group branch take `0 12` (3 digits). First group `a` digits, then `b` (and `c`):
+#: every alternative below has a + b (+ c) >= 6.
+_S1 = r"[^\S\n]"
+#: The grouping is an atomic group and the end check comes after it: once a grouping has
+#: matched, a refused tail (`०१२ ३४५ ६७८९.५०`, a `%`) rejects the value instead of letting
+#: a shorter grouping (`०१२ ३४५`) through.
+_PHONE_GROUPED = (
+    rf"(?>[०0९9](?:"
+    # three groups: a >= 2, or a == 1 with b + c >= 5
+    rf"{_PD}{{1,4}}{_S1}{_PD}{{2,4}}{_S1}{_PD}{{2,5}}"
+    rf"|{_S1}(?:{_PD}{{3,4}}{_S1}{_PD}{{2,5}}|{_PD}{{2}}{_S1}{_PD}{{3,5}})"
+    # two groups: b >= 6 - a
+    rf"|{_S1}{_PD}{{5,8}}|{_PD}{_S1}{_PD}{{4,8}}|{_PD}{{2}}{_S1}{_PD}{{3,8}}"
+    rf"|{_PD}{{3,4}}{_S1}{_PD}{{2,8}})"
+    rf"|{_PD}{{3}}{_S1}{_PD}{{3}}{_S1}{_PD}{{4}}"
+    rf"|{_PD}{{4}}{_S1}{_PD}{{3}}{_S1}{_PD}{{3}}){_PHONE_END}"
+)
+_PHONE_NOT_DATE = (
+    rf"(?!{_PD}{{2,4}}[-/.]{_PD}{{1,2}}[-/.]{_PD}{{1,2}}(?!{_PD}))"
+    rf"(?!{_PD}{{3,4}}[-/]{_PD}{{2,3}}(?![{ANY_DIGITS}-]))"
+)
+#: A money or count WORD, whole: `रु`/`रू` with a dot or standing alone, never the start of
+#: a longer word (`रुकुम`, `रुपेश` are a place and a name, and the number before them is
+#: still a phone).
+_PHONE_NOT_AMOUNT = (
+    r"(?![^\S\n]*(?:(?:रु|रू)\.|(?:रु|रू|रुपैयाँ|रुपैयां|रुपैया|लाख|करोड|हजार|जना|वटा|प्रतिशत)"
+    r"(?![\u0900-\u0963\u0970-\u097f])|(?:N?Rs)\b))"
+)
+#: One number of the value, checked on its own: not a date, and not followed by an amount
+#: word. Applied to every list member, so `८४१…, ५००००० रुपैयाँ` keeps the phone and stops
+#: the list before the amount instead of rejecting both.
+#: The shape is an atomic group: once it has matched, a refused amount tail rejects the
+#: number rather than letting a shorter grouping (`०१२ ३४५` of `०१२ ३४५ ६७८९ रुपैयाँ`) through.
+#: A country code may open a grouped number too (`+977 ८८४ १२३ ४५६७`), but only with its
+#: `+`: a bare short figure before a grouping is as likely another figure as a prefix.
+#: The date guard runs again AFTER a country code, on the local digits: before it,
+#: `+977 2081-01-02` passed the guard at `+` and the date was taken as the number.
+_PHONE_ONE = (
+    rf"{_PHONE_NOT_DATE}(?>\+?(?:{_PD}{{1,3}}[^\S\n])?{_PHONE_NOT_DATE}(?:{_PHONE_RUN})"
+    rf"|(?:\+{_PD}{{1,3}}[^\S\n])?{_PHONE_NOT_DATE}{_PHONE_GROUPED})"
+    rf"{_PHONE_NOT_AMOUNT}"
+)
 
 PHONE_LABELLED = re.compile(
     rf"(?:{PHONE_LABEL}){_LABEL_VALUE_GAP}"
-    rf"(?P<val>\+?(?:[{ANY_DIGITS}]{{1,3}}\s)?[{ANY_DIGITS}](?:-?[{ANY_DIGITS}]){{6,14}})"
-    rf"(?![{ANY_DIGITS}])",
+    rf"(?P<val>(?>{_PHONE_ONE}(?:[^\S\n]*[/,][^\S\n]*{_PHONE_ONE})*))",
     re.I,
 )
+
+#: How :mod:`.contact` splits a ``phone_labelled`` list into its numbers.
+PHONE_LIST_SEPARATOR = re.compile(r"[^\S\n]*[/,][^\S\n]*")
 # Labelled identifiers: the label is what makes the adjacent digits personal.
 #
 # ⚠️ **Each label alternation carries its English form as well as its Nepali one.** These
