@@ -72,6 +72,9 @@ def test_a_labelled_list_removes_each_number_even_beside_a_nepali_mobile():
         "मो.नं. ८४१२३४५६७/९८५१२३४५६७",
         "मो.नं. ९८५१२३४५६७/८४१२३४५६७",
         "फोन नं. ०१-४२००३५७, ४२००३६२",
+        # Every list member takes any shape a first number may (review, #152).
+        "मो. ८४१२३४५६७ / ८८४ १२३ ४५६७",
+        "Mobile: 8412345678, +91 9971766006",
     ):
         result = redact_text(text, mode=STRICT)
         assert result.text.count("[REDACTED:PHONE-NO]") == 2, text
@@ -96,6 +99,9 @@ def test_a_labelled_list_removes_each_number_even_beside_a_nepali_mobile():
         "फोन नं.:\n\n\n२०७५०१२३",  # more than one line break
         "Telecom 1234567",
         "फोन नं. १२३४५",  # five digits is below the floor
+        "Phone: 0 12",  # a grouped value below the floor
+        "Phone: 123456789012345-6",  # longer than 15 digits, hyphen or not
+        "मो.\n\nनं. ८४१२३४५६७",  # the suffix may not cross line breaks either
     ],
 )
 def test_what_follows_a_phone_label_but_is_not_a_phone_is_kept(text):
@@ -118,6 +124,32 @@ def test_the_value_stops_at_the_number(text, kept):
     result = redact_text(text, mode=STRICT)
     assert result.text.count("[REDACTED:PHONE-NO]") == 1, text
     assert result.text.endswith(kept), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "मो.नं. ८४१२३४५६७ रुकुम",  # a place starting with रु
+        "फोन: ८४१२३४५६७ रुपेश",  # a name starting with रु
+        "मो.नं. ८४१२३४५६७ जनार्दन",  # a name starting with जना
+    ],
+)
+def test_an_amount_word_must_be_whole_to_refuse_a_phone(text):
+    result = redact_text(text, mode=STRICT)
+    assert result.text.count("[REDACTED:PHONE-NO]") == 1, text
+    assert not _digits_left(result.text), text
+
+
+def test_an_amount_after_a_listed_phone_does_not_unmask_the_phone():
+    """The amount exclusion is per list member: a trailing amount ends the list, it does
+    not reject the phone before it (review, #152)."""
+
+    text = "मो.नं. ८४१२३४५६७, ५००००० रुपैयाँ"
+    result = redact_text(text, mode=STRICT)
+    assert result.text == "मो.नं. [REDACTED:PHONE-NO], ५००००० रुपैयाँ"
+    for amount in ("रु. ५०००", "रु ५०००"):
+        text = f"फोन ८४१२३४५६७, १२३४५६ {amount}"
+        assert "[REDACTED:PHONE-NO]" in redact_text(text, mode=STRICT).text, text
 
 
 def test_the_pdf_path_targets_the_same_value():

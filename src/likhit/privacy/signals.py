@@ -171,7 +171,7 @@ _PHONE_LABEL_DEVA = (
     r"|(?:मो|फो|फ़ो|टे)\."
 )
 _PHONE_LABEL_SUFFIX = (
-    r"(?:\s*(?:no\.?|number|#|नम्बर|नंबर"
+    r"(?:[^\S\n]*(?:no\.?|number|#|नम्बर|नंबर"
     r"|(?:र्)?न(?:ं)?\.?(?![\u0900-\u0963\u0970-\u097f])))?"
 )
 PHONE_LABEL = (
@@ -222,23 +222,38 @@ _LABEL_VALUE_GAP = r"[^\S\n]*[:ः]?[^\S\n]*[-–]?[^\S\n]*\n?[^\S\n]*"
 # fiscal year (`०८१-०८२`), or a figure followed by a money or count word (`रु`, `लाख`,
 # `जना`). The value is an atomic group, so a refused tail is not retried shorter.
 _PD = f"[{ANY_DIGITS}]"
-_PHONE_RUN = rf"{_PD}(?:-?{_PD}){{5,14}}(?!{_PD})"
+#: The value ends here: no further digit, and no hyphen-digit (`…345-6` is a longer value,
+#: not a phone plus a stray `-6`).
+_PHONE_END = rf"(?!{_PD}|-{_PD})"
+_PHONE_RUN = rf"{_PD}(?:-?{_PD}){{5,14}}{_PHONE_END}"
 _PHONE_GROUPED = (
-    rf"[०0९9]{_PD}{{0,4}}(?:[^\S\n]{_PD}{{2,4}}[^\S\n]{_PD}{{2,5}}|[^\S\n]{_PD}{{2,8}})(?!{_PD})"
-    rf"|{_PD}{{3}}[^\S\n]{_PD}{{3}}[^\S\n]{_PD}{{4}}(?!{_PD})"
-    rf"|{_PD}{{4}}[^\S\n]{_PD}{{3}}[^\S\n]{_PD}{{3}}(?!{_PD})"
+    rf"(?=(?:[^\S\n]?{_PD}){{6}})"
+    rf"(?:[०0९9]{_PD}{{0,4}}(?:[^\S\n]{_PD}{{2,4}}[^\S\n]{_PD}{{2,5}}|[^\S\n]{_PD}{{2,8}})"
+    rf"|{_PD}{{3}}[^\S\n]{_PD}{{3}}[^\S\n]{_PD}{{4}}"
+    rf"|{_PD}{{4}}[^\S\n]{_PD}{{3}}[^\S\n]{_PD}{{3}}){_PHONE_END}"
 )
 _PHONE_NOT_DATE = (
     rf"(?!{_PD}{{2,4}}[-/.]{_PD}{{1,2}}[-/.]{_PD}{{1,2}}(?!{_PD}))"
     rf"(?!{_PD}{{3,4}}[-/]{_PD}{{2,3}}(?![{ANY_DIGITS}-]))"
 )
-_PHONE_NOT_AMOUNT = r"(?![^\S\n]*(?:रु|रू|रुपैयाँ|रुपैया|लाख|करोड|हजार|जना|वटा|Rs\b|NRs\b))"
-_PHONE_ONE = rf"{_PHONE_NOT_DATE}(?:\+?(?:{_PD}{{1,3}}[^\S\n])?(?:{_PHONE_RUN})|{_PHONE_GROUPED})"
+#: A money or count WORD, whole: `रु`/`रू` with a dot or standing alone, never the start of
+#: a longer word (`रुकुम`, `रुपेश` are a place and a name, and the number before them is
+#: still a phone).
+_PHONE_NOT_AMOUNT = (
+    r"(?![^\S\n]*(?:(?:रु|रू)\.|(?:रु|रू|रुपैयाँ|रुपैयां|रुपैया|लाख|करोड|हजार|जना|वटा)"
+    r"(?![\u0900-\u0963\u0970-\u097f])|(?:N?Rs)\b))"
+)
+#: One number of the value, checked on its own: not a date, and not followed by an amount
+#: word. Applied to every list member, so `८४१…, ५००००० रुपैयाँ` keeps the phone and stops
+#: the list before the amount instead of rejecting both.
+_PHONE_ONE = (
+    rf"{_PHONE_NOT_DATE}(?:\+?(?:{_PD}{{1,3}}[^\S\n])?(?:{_PHONE_RUN})|{_PHONE_GROUPED})"
+    rf"{_PHONE_NOT_AMOUNT}"
+)
 
 PHONE_LABELLED = re.compile(
     rf"(?:{PHONE_LABEL}){_LABEL_VALUE_GAP}"
-    rf"(?P<val>(?>{_PHONE_ONE}(?:[^\S\n]*[/,][^\S\n]*{_PHONE_NOT_DATE}{_PHONE_RUN})*))"
-    rf"{_PHONE_NOT_AMOUNT}",
+    rf"(?P<val>(?>{_PHONE_ONE}(?:[^\S\n]*[/,][^\S\n]*{_PHONE_ONE})*))",
     re.I,
 )
 
