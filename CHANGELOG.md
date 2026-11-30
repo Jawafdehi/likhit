@@ -11,6 +11,17 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ## [Unreleased]
 
+### Fixed
+
+- **A number after a phone label is removed whatever shape OCR left it in** (JAW-167). The
+  abbreviated labels `मो.नं.`, `मो.न.`, `मो.`, `फो.नं.`, `टे.नं.`, the spellings
+  `मोबाईल`/`मोवाइल`/`टेलिफोन`/`फ़ोन`, `Mob.`/`Ph.`, and the glyph-layer `र्नं.` are phone
+  labels now. After one, a run of 6-15 digits is removed in any shape (hyphens; spaced
+  groups with a 0/9 prefix or the 3-3-4 / 4-3-3 grouping; a `/` or `,` list, item by item),
+  except a date, a fiscal year, or a figure followed by a money/count word. A pilot over
+  published charge-sheet transcripts found 11 of 884 with a misread mobile in clear behind
+  `मो.नं.`. Scanner (`phone_labelled`), text remover and PDF targets share the pattern.
+
 ### Added
 
 - **`redact_pdf(..., ocr=True)` decodes legacy-font pages in place** (JAW-167). A Preeti /

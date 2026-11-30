@@ -52,6 +52,7 @@ from .signals import (
     MOBILE_AFTER_NAME_DIGIT,
     MOBILE_EXTRA_DIGIT,
     PHONE_LABELLED,
+    PHONE_LIST_SEPARATOR,
     introduced_by_document_id_label,
 )
 
@@ -142,28 +143,52 @@ def iter_contact_targets(
             start, end = (
                 match.span("val") if "val" in pattern.groupindex else match.span()
             )
-            if any(
-                start < seen_end and seen_start < end for seen_start, seen_end in taken
-            ):
-                counters[f"{kind}_refused_overlap"] += 1
-                continue
-            # A driving licence number has the landline shape and only its label says so.
-            # Refused rather than silently skipped: the counter is what makes a suppression
-            # visible to the same reader who checks `landline_targeted` against the scanner.
-            if kind == "landline" and introduced_by_document_id_label(text, start):
-                counters["landline_refused_document_id"] += 1
-                continue
-            taken.append((start, end))
-            value = text[start:end]
-            # `_targeted`, not `_redacted`: this function selects, it does not remove. The
-            # distinction is not pedantry -- `redact`'s `{kind}_redacted` counts replacements
-            # actually written, and a selector that incremented the same key would inflate
-            # the one number a reader uses to check that what was found was what was removed.
-            counters[f"{kind}_targeted"] += 1
-            yield ContactTarget(
-                start=start,
-                end=end,
-                kind=kind,
-                digit_count=len(_CONTACT_DIGIT.findall(value)),
-                had_separators=bool(_CONTACT_SEPARATOR.search(value)),
-            )
+            yield from _contact_items(text, kind, start, end, taken, counters)
+
+
+def _contact_items(
+    text: str,
+    kind: str,
+    start: int,
+    end: int,
+    taken: list[tuple[int, int]],
+    counters: Counter,
+) -> Iterator[ContactTarget]:
+    """The targets for one matched span: one, or one per number of a labelled list.
+
+    🛑 **A labelled list (`मो.नं. ८४१…/९८५…`) is removed item by item** (JAW-167). As one span
+    it overlapped the second number, which `MOBILE` had already taken, and the overlap guard
+    then refused the whole list -- leaving the first, misread number in clear.
+    """
+
+    spans = [(start, end)]
+    if kind == "phone_labelled":
+        spans, cursor = [], start
+        for sep in PHONE_LIST_SEPARATOR.finditer(text, start, end):
+            spans.append((cursor, sep.start()))
+            cursor = sep.end()
+        spans.append((cursor, end))
+    for start, end in spans:
+        if any(start < seen_end and seen_start < end for seen_start, seen_end in taken):
+            counters[f"{kind}_refused_overlap"] += 1
+            continue
+        # A driving licence number has the landline shape and only its label says so.
+        # Refused rather than silently skipped: the counter is what makes a suppression
+        # visible to the same reader who checks `landline_targeted` against the scanner.
+        if kind == "landline" and introduced_by_document_id_label(text, start):
+            counters["landline_refused_document_id"] += 1
+            continue
+        taken.append((start, end))
+        value = text[start:end]
+        # `_targeted`, not `_redacted`: this function selects, it does not remove. The
+        # distinction is not pedantry -- `redact`'s `{kind}_redacted` counts replacements
+        # actually written, and a selector that incremented the same key would inflate
+        # the one number a reader uses to check that what was found was what was removed.
+        counters[f"{kind}_targeted"] += 1
+        yield ContactTarget(
+            start=start,
+            end=end,
+            kind=kind,
+            digit_count=len(_CONTACT_DIGIT.findall(value)),
+            had_separators=bool(_CONTACT_SEPARATOR.search(value)),
+        )

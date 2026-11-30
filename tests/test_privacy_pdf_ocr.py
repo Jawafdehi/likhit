@@ -798,9 +798,10 @@ def test_one_ocr_box_cannot_stand_for_two_nearby_glyph_values():
     page = fitz.open().new_page()
     report = pdf_module.PdfRedactionReport()
     seen: list = []
-    # OCR reads the first number; the second is garbled beyond the rules.
+    # OCR reads the first number; the second is garbled beyond the rules (no run of six
+    # digits is left: after the `मो.` label a 6-digit list item is a phone, JAW-167).
     pdf_module._record_targets(
-        _loc("मो. ९८५१२३४५६७, ९८५१२३#$%६८ मा"),
+        _loc("मो. ९८५१२३४५६७, ९८५१#$%२३६८ मा"),
         page,
         RedactionMode.STRICT,
         report,
