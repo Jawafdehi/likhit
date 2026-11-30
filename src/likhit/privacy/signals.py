@@ -231,8 +231,11 @@ _PHONE_RUN = rf"{_PD}(?:-?{_PD}){{5,14}}{_PHONE_END}"
 #: two-group branch take `0 12` (3 digits). First group `a` digits, then `b` (and `c`):
 #: every alternative below has a + b (+ c) >= 6.
 _S1 = r"[^\S\n]"
+#: The grouping is an atomic group and the end check comes after it: once a grouping has
+#: matched, a refused tail (`०१२ ३४५ ६७८९.५०`, a `%`) rejects the value instead of letting
+#: a shorter grouping (`०१२ ३४५`) through.
 _PHONE_GROUPED = (
-    rf"(?:[०0९9](?:"
+    rf"(?>[०0९9](?:"
     # three groups: a >= 2, or a == 1 with b + c >= 5
     rf"{_PD}{{1,4}}{_S1}{_PD}{{2,4}}{_S1}{_PD}{{2,5}}"
     rf"|{_S1}(?:{_PD}{{3,4}}{_S1}{_PD}{{2,5}}|{_PD}{{2}}{_S1}{_PD}{{3,5}})"
@@ -258,8 +261,11 @@ _PHONE_NOT_AMOUNT = (
 #: the list before the amount instead of rejecting both.
 #: The shape is an atomic group: once it has matched, a refused amount tail rejects the
 #: number rather than letting a shorter grouping (`०१२ ३४५` of `०१२ ३४५ ६७८९ रुपैयाँ`) through.
+#: A country code may open a grouped number too (`+977 ८८४ १२३ ४५६७`), but only with its
+#: `+`: a bare short figure before a grouping is as likely another figure as a prefix.
 _PHONE_ONE = (
-    rf"{_PHONE_NOT_DATE}(?>\+?(?:{_PD}{{1,3}}[^\S\n])?(?:{_PHONE_RUN})|{_PHONE_GROUPED})"
+    rf"{_PHONE_NOT_DATE}(?>\+?(?:{_PD}{{1,3}}[^\S\n])?(?:{_PHONE_RUN})"
+    rf"|(?:\+{_PD}{{1,3}}[^\S\n])?{_PHONE_GROUPED})"
     rf"{_PHONE_NOT_AMOUNT}"
 )
 

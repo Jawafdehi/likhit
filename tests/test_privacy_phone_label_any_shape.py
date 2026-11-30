@@ -51,6 +51,8 @@ def _digits_left(text: str) -> str:
         "फोन ९८४ १२३ ४५६७",
         "मो.नं. ८८४ १२३ ४५६७",
         "Phone: 01 4123456",
+        # A country code before a grouped number (review, #152).
+        "Mobile: +977 ८८४ १२३ ४५६७",
         # The glyph-layer form of नं. (`र्नं.`), as the PDF path reads it.
         "मो.र्नं. ८४१२३४५६७",
     ],
@@ -103,6 +105,8 @@ def test_a_labelled_list_removes_each_number_even_beside_a_nepali_mobile():
         "Phone: 0 12 3 456",  # the floor counts only the groups the value takes
         "Phone: 0 12 34",  # three groups, five digits
         "Phone: ०१२ ३४५ ६७८९ रुपैयाँ",  # an amount is not cut to a shorter grouping
+        "Phone: ०१२ ३४५ ६७८९.५०",  # nor is a decimal figure
+        "Phone: ०१२ ३४५ ६७८९ %",  # nor a percentage
         "फोन: १२३४५६.५० भयो",  # a decimal figure
         "सम्पर्क १२३४५६७ %",  # a percentage
         "सम्पर्क १२३४५६७ प्रतिशत",
