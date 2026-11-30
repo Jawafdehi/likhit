@@ -100,6 +100,9 @@ def test_a_labelled_list_removes_each_number_even_beside_a_nepali_mobile():
         "Telecom 1234567",
         "फोन नं. १२३४५",  # five digits is below the floor
         "Phone: 0 12",  # a grouped value below the floor
+        "Phone: 0 12 3 456",  # the floor counts only the groups the value takes
+        "Phone: 0 12 34",  # three groups, five digits
+        "Phone: ०१२ ३४५ ६७८९ रुपैयाँ",  # an amount is not cut to a shorter grouping
         "फोन: १२३४५६.५० भयो",  # a decimal figure
         "सम्पर्क १२३४५६७ %",  # a percentage
         "सम्पर्क १२३४५६७ प्रतिशत",

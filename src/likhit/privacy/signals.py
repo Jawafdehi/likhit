@@ -226,11 +226,21 @@ _PD = f"[{ANY_DIGITS}]"
 #: a phone plus a stray `-6`), and no decimal part or percent sign (a figure, not a phone).
 _PHONE_END = rf"(?!{_PD}|-{_PD}|\.{_PD}|[^\S\n]*%)"
 _PHONE_RUN = rf"{_PD}(?:-?{_PD}){{5,14}}{_PHONE_END}"
+#: The digit floor is spelled out per grouping, not checked by a lookahead: a lookahead
+#: counted digits past the end of what the branch consumed, so `Phone: 0 12 3 456` let the
+#: two-group branch take `0 12` (3 digits). First group `a` digits, then `b` (and `c`):
+#: every alternative below has a + b (+ c) >= 6.
+_S1 = r"[^\S\n]"
 _PHONE_GROUPED = (
-    rf"(?=(?:[^\S\n]?{_PD}){{6}})"
-    rf"(?:[०0९9]{_PD}{{0,4}}(?:[^\S\n]{_PD}{{2,4}}[^\S\n]{_PD}{{2,5}}|[^\S\n]{_PD}{{2,8}})"
-    rf"|{_PD}{{3}}[^\S\n]{_PD}{{3}}[^\S\n]{_PD}{{4}}"
-    rf"|{_PD}{{4}}[^\S\n]{_PD}{{3}}[^\S\n]{_PD}{{3}}){_PHONE_END}"
+    rf"(?:[०0९9](?:"
+    # three groups: a >= 2, or a == 1 with b + c >= 5
+    rf"{_PD}{{1,4}}{_S1}{_PD}{{2,4}}{_S1}{_PD}{{2,5}}"
+    rf"|{_S1}(?:{_PD}{{3,4}}{_S1}{_PD}{{2,5}}|{_PD}{{2}}{_S1}{_PD}{{3,5}})"
+    # two groups: b >= 6 - a
+    rf"|{_S1}{_PD}{{5,8}}|{_PD}{_S1}{_PD}{{4,8}}|{_PD}{{2}}{_S1}{_PD}{{3,8}}"
+    rf"|{_PD}{{3,4}}{_S1}{_PD}{{2,8}})"
+    rf"|{_PD}{{3}}{_S1}{_PD}{{3}}{_S1}{_PD}{{4}}"
+    rf"|{_PD}{{4}}{_S1}{_PD}{{3}}{_S1}{_PD}{{3}}){_PHONE_END}"
 )
 _PHONE_NOT_DATE = (
     rf"(?!{_PD}{{2,4}}[-/.]{_PD}{{1,2}}[-/.]{_PD}{{1,2}}(?!{_PD}))"
@@ -246,8 +256,10 @@ _PHONE_NOT_AMOUNT = (
 #: One number of the value, checked on its own: not a date, and not followed by an amount
 #: word. Applied to every list member, so `८४१…, ५००००० रुपैयाँ` keeps the phone and stops
 #: the list before the amount instead of rejecting both.
+#: The shape is an atomic group: once it has matched, a refused amount tail rejects the
+#: number rather than letting a shorter grouping (`०१२ ३४५` of `०१२ ३४५ ६७८९ रुपैयाँ`) through.
 _PHONE_ONE = (
-    rf"{_PHONE_NOT_DATE}(?:\+?(?:{_PD}{{1,3}}[^\S\n])?(?:{_PHONE_RUN})|{_PHONE_GROUPED})"
+    rf"{_PHONE_NOT_DATE}(?>\+?(?:{_PD}{{1,3}}[^\S\n])?(?:{_PHONE_RUN})|{_PHONE_GROUPED})"
     rf"{_PHONE_NOT_AMOUNT}"
 )
 
