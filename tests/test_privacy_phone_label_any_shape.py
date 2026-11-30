@@ -89,6 +89,8 @@ def test_a_labelled_list_removes_each_number_even_beside_a_nepali_mobile():
         "मो.नं. २०८१/०१/०२",  # a date after the label
         "फोन: 2081-01-02",
         "फोन ०८१-०८२",  # a fiscal year
+        "Phone: +977 2081-01-02",  # a date after a country code (review, #152)
+        "फोन: +९७७ ०८१-०८२",  # a fiscal year after a country code
         "Phone: 2075 2076",  # two short runs are not a number
         "फोन खर्च रु. १२३४५६७",  # a different word between label and figure
         "सम्पर्क ५००००० रुपैयाँ",  # an amount

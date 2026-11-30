@@ -263,9 +263,11 @@ _PHONE_NOT_AMOUNT = (
 #: number rather than letting a shorter grouping (`०१२ ३४५` of `०१२ ३४५ ६७८९ रुपैयाँ`) through.
 #: A country code may open a grouped number too (`+977 ८८४ १२३ ४५६७`), but only with its
 #: `+`: a bare short figure before a grouping is as likely another figure as a prefix.
+#: The date guard runs again AFTER a country code, on the local digits: before it,
+#: `+977 2081-01-02` passed the guard at `+` and the date was taken as the number.
 _PHONE_ONE = (
-    rf"{_PHONE_NOT_DATE}(?>\+?(?:{_PD}{{1,3}}[^\S\n])?(?:{_PHONE_RUN})"
-    rf"|(?:\+{_PD}{{1,3}}[^\S\n])?{_PHONE_GROUPED})"
+    rf"{_PHONE_NOT_DATE}(?>\+?(?:{_PD}{{1,3}}[^\S\n])?{_PHONE_NOT_DATE}(?:{_PHONE_RUN})"
+    rf"|(?:\+{_PD}{{1,3}}[^\S\n])?{_PHONE_NOT_DATE}{_PHONE_GROUPED})"
     rf"{_PHONE_NOT_AMOUNT}"
 )
 
