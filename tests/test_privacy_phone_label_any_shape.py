@@ -100,6 +100,9 @@ def test_a_labelled_list_removes_each_number_even_beside_a_nepali_mobile():
         "Telecom 1234567",
         "फोन नं. १२३४५",  # five digits is below the floor
         "Phone: 0 12",  # a grouped value below the floor
+        "फोन: १२३४५६.५० भयो",  # a decimal figure
+        "सम्पर्क १२३४५६७ %",  # a percentage
+        "सम्पर्क १२३४५६७ प्रतिशत",
         "Phone: 123456789012345-6",  # longer than 15 digits, hyphen or not
         "मो.\n\nनं. ८४१२३४५६७",  # the suffix may not cross line breaks either
     ],

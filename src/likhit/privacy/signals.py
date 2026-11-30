@@ -222,9 +222,9 @@ _LABEL_VALUE_GAP = r"[^\S\n]*[:ः]?[^\S\n]*[-–]?[^\S\n]*\n?[^\S\n]*"
 # fiscal year (`०८१-०८२`), or a figure followed by a money or count word (`रु`, `लाख`,
 # `जना`). The value is an atomic group, so a refused tail is not retried shorter.
 _PD = f"[{ANY_DIGITS}]"
-#: The value ends here: no further digit, and no hyphen-digit (`…345-6` is a longer value,
-#: not a phone plus a stray `-6`).
-_PHONE_END = rf"(?!{_PD}|-{_PD})"
+#: The value ends here: no further digit, no hyphen-digit (`…345-6` is a longer value, not
+#: a phone plus a stray `-6`), and no decimal part or percent sign (a figure, not a phone).
+_PHONE_END = rf"(?!{_PD}|-{_PD}|\.{_PD}|[^\S\n]*%)"
 _PHONE_RUN = rf"{_PD}(?:-?{_PD}){{5,14}}{_PHONE_END}"
 _PHONE_GROUPED = (
     rf"(?=(?:[^\S\n]?{_PD}){{6}})"
@@ -240,7 +240,7 @@ _PHONE_NOT_DATE = (
 #: a longer word (`रुकुम`, `रुपेश` are a place and a name, and the number before them is
 #: still a phone).
 _PHONE_NOT_AMOUNT = (
-    r"(?![^\S\n]*(?:(?:रु|रू)\.|(?:रु|रू|रुपैयाँ|रुपैयां|रुपैया|लाख|करोड|हजार|जना|वटा)"
+    r"(?![^\S\n]*(?:(?:रु|रू)\.|(?:रु|रू|रुपैयाँ|रुपैयां|रुपैया|लाख|करोड|हजार|जना|वटा|प्रतिशत)"
     r"(?![\u0900-\u0963\u0970-\u097f])|(?:N?Rs)\b))"
 )
 #: One number of the value, checked on its own: not a date, and not followed by an amount
