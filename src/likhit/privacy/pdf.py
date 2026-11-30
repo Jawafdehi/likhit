@@ -1813,8 +1813,19 @@ def _apply_unplaced_fallback(
                         }
                         for needle in needles
                     }
+
+                    # A member every print of which is placed and burned is accounted
+                    # for as the surplus rule counts it -- but never with a legacy page,
+                    # whose prints nobody can see (082-cr-0135: one member partly
+                    # shown on a page, the other burned everywhere).
+                    def accounted(part: str) -> bool:
+                        return bool(shows[part]) or (
+                            not legacy_pages
+                            and guidance.placed[pdf_ocr.match_key(part)] > 0
+                        )
+
                     settled = all(
-                        shows[v] or (ps and all(shows[p] for p in ps))
+                        shows[v] or (ps and all(accounted(p) for p in ps))
                         for v, ps in shapes
                     )
                     shown = set().union(*shows.values()) if settled else set()
