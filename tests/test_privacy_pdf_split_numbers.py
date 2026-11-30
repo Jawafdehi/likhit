@@ -327,7 +327,7 @@ def test_a_list_surplus_is_not_assumed_when_a_page_shows_part_of_one_member(
 ):
     # A page shows half of ONE member (`98417` then other digits). Too short a run to
     # share with the joined digits of the whole list, so only a member-by-member check
-    # sees it: the list is not a surplus and the document stays held (CodeRabbit on
+    # sees it: the list is not a surplus, and that page is withheld (CodeRabbit on
     # likhit#150).
     pair = f"सम्पर्क नं. {MOBILE} र {OTHER_MOBILE} बुझेको"
     partial = f"सम्पर्क नं. {OTHER_MOBILE[:6]}0000"
@@ -350,8 +350,10 @@ def test_a_list_surplus_is_not_assumed_when_a_page_shows_part_of_one_member(
     )
 
     assert dry.transcript_surplus == []
-    # Held: the document is not published on the surplus rule.
-    assert len(dry.unplaced) == 1
+    # Not published on the surplus rule: the page showing part of the member is
+    # withheld (the other member is printed and burned everywhere).
+    assert dry.unplaced == []
+    assert dry.withheld_pages == [2]
 
 
 def test_page_fallback_withholds_a_page_showing_part_of_one_list_member_too(
@@ -382,6 +384,28 @@ def test_page_fallback_withholds_a_page_showing_part_of_one_list_member_too(
 
     assert dry.unplaced == []
     assert dry.withheld_pages == [2, 3]
+
+
+def test_a_list_member_neither_shown_nor_placed_keeps_the_list_held(tmp_path, stub_ocr):
+    # Part of one member shows on a page, the other member is printed nowhere: no page
+    # can be withheld for it, so the list stays held.
+    pair = f"सम्पर्क नं. {MOBILE} र {OTHER_MOBILE} बुझेको"
+    member, member_loc = _scan_of([f"सम्पर्क नं. {OTHER_MOBILE[:6]}0000"])
+    doc = _pages(_vector_page_doc([PLAIN_LINE, PLAIN_LINE]), fitz.open("pdf", member))
+    src = tmp_path / "one-member.pdf"
+    doc.save(src)
+    vector = Locator(*pdf_module.page_glyph_map(doc[0]), ocr=True)
+
+    def read(page, _calls):
+        return vector if page.number == 0 else member_loc
+
+    stub_ocr(read)
+    dry = _redact(
+        src, None, dry_run=True, transcript=f"{pair}\n", unplaced_fallback="page"
+    )
+
+    assert dry.withheld_pages == []
+    assert len(dry.unplaced) == 1
 
 
 def test_every_list_form_of_one_match_key_is_checked_before_a_surplus(

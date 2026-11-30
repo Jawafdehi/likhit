@@ -73,6 +73,11 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **Page fallback no longer holds a list whose other member is burned everywhere** (JAW-167,
+  follow-up to #150). A list member counts as accounted for when a page shows it OR its
+  print is placed and burned (never with a legacy-font page); pages showing part of a
+  member are withheld. A member neither shown nor placed still holds the list.
+
 - **`redact_pdf(..., ocr=True)` no longer refuses a document for a raster page whose text
   layer survives** ("page N was redacted as an image but still carries a text layer"). A
   whole-page redaction keeps a glyph that straddles the page edge (measured on three
