@@ -5,6 +5,9 @@ Sentry is disabled by default. It is enabled only when a DSN is supplied via the
 unless the deployment explicitly opts in. likhit is a library that runs inside
 other services, so it deliberately does NOT honor a generic ``SENTRY_DSN`` — that
 would let it inherit (and report to) an unrelated host's Sentry project.
+
+A host process that already initialised Sentry owns it: likhit initialises
+Sentry only when it runs standalone, and never replaces an active client.
 """
 
 import os
@@ -25,7 +28,7 @@ def init_sentry() -> bool:
     """Initialize Sentry if ``LIKHIT_SENTRY_DSN`` is set. Returns whether it was enabled."""
 
     dsn = _resolve_dsn()
-    if not dsn:
+    if not dsn or sentry_sdk.get_client().is_active():
         return False
 
     sentry_sdk.init(
