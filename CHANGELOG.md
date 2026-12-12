@@ -13,6 +13,9 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **Importing likhit no longer replaces a host's Sentry client.** `init_sentry()` now
+  returns `False` when a Sentry client is already active, so `LIKHIT_SENTRY_DSN` only
+  takes effect when likhit runs standalone.
 - **A number after a phone label is removed whatever shape OCR left it in** (JAW-167). The
   abbreviated labels `मो.नं.`, `मो.न.`, `मो.`, `फो.नं.`, `टे.नं.`, the spellings
   `मोबाईल`/`मोवाइल`/`टेलिफोन`/`फ़ोन`, `Mob.`/`Ph.`, and the glyph-layer `र्नं.` are phone

@@ -36,3 +36,18 @@ def test_sentry_enabled_with_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(calls) == 1
     assert calls[0]["dsn"] == "https://public@example.com/1"
     assert calls[0]["send_default_pii"] is False
+
+
+def test_sentry_keeps_host_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A host process that already initialised Sentry keeps its own client.
+    monkeypatch.setenv("LIKHIT_SENTRY_DSN", "https://public@example.com/1")
+    monkeypatch.setattr(
+        sentry_init.sentry_sdk,
+        "get_client",
+        lambda: type("Active", (), {"is_active": lambda self: True})(),
+    )
+    calls: list[dict] = []
+    monkeypatch.setattr(sentry_init.sentry_sdk, "init", lambda **kw: calls.append(kw))
+
+    assert sentry_init.init_sentry() is False
+    assert calls == []
