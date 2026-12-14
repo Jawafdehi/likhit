@@ -477,6 +477,13 @@ _PINNED: dict[tuple[str, str], tuple[float, str]] = {
     ),
     (
         "likhit/privacy/pdf_ocr.py",
+        "OCR_CACHE_PAGES",
+    ): (
+        512,
+        "page reads kept for reuse within one process (FIFO); each is text + char boxes, well under 1 MB, so 512 is a few hundred MB worst case and covers the longest documents the Jawafdehi redaction worker takes (one document per process)",
+    ),
+    (
+        "likhit/privacy/pdf_ocr.py",
         "GUIDED_MIN_DIGITS",
     ): (
         3,
