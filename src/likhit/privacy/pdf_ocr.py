@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import bisect
 import difflib
+import hashlib
 import html
 import math
 import re
@@ -66,6 +67,13 @@ OCR_BOX_GROW_X = 0.6
 
 #: Seconds before one Tesseract call is abandoned (and the page fails rather than passes).
 TESSERACT_TIMEOUT_SECONDS = 180
+
+#: Pages whose Tesseract read is kept for reuse (see :func:`ocr_char_locator`). A read is a few
+#: hundred KB at most; 512 covers the longest documents the redaction worker takes.
+OCR_CACHE_PAGES = 512
+#: Boxes are kept as plain tuples and rebuilt on each return: a caller that pads a
+#: ``fitz.Rect`` in place must never change another caller's read.
+_OCR_CACHE: dict[tuple[str, str, str], tuple[str, tuple]] = {}
 
 #: A guided value with fewer digits than this is never matched on its own: three digits
 #: match ward numbers, ages and years everywhere on a page.
@@ -188,6 +196,17 @@ def ocr_char_locator(
     # annots=False: the page body is what gets burned; an annotation's text is removed by
     # the structured sweep, and must not supply placement credit for a body copy.
     png = page.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY, annots=False).tobytes("png")
+    # Content-addressed reuse: the same pixels read with the same settings give the same answer,
+    # so a page read twice in one process (a refused document's second redact_pdf pass re-reads
+    # every page: ~half of a court order's time) runs Tesseract once. Keyed on the render, not on
+    # the page or file, so it can never hand one page another page's read.
+    key = (hashlib.sha256(png).hexdigest(), lang, psm)
+    cached = _OCR_CACHE.get(key)
+    if cached is not None:
+        text, boxes = cached
+        return _oriented(
+            page, text, [None if b is None else fitz.Rect(b) for b in boxes]
+        )
     try:
         out = subprocess.run(  # noqa: S603 - fixed argv, image on stdin
             [
@@ -218,6 +237,13 @@ def ocr_char_locator(
             f"{out.stderr.decode('utf-8', 'replace')[:200]}"
         )
     text, rects = parse_hocr_chars(out.stdout.decode("utf-8", "replace"), 72.0 / dpi)
+    if len(_OCR_CACHE) >= OCR_CACHE_PAGES:
+        _OCR_CACHE.pop(next(iter(_OCR_CACHE)))
+    _OCR_CACHE[key] = (text, tuple(None if r is None else tuple(r) for r in rects))
+    return _oriented(page, text, rects)
+
+
+def _oriented(page: fitz.Page, text: str, rects: list) -> Locator:
     if (
         page.rotation
     ):  # the render is the rotated view; annotations want unrotated space
