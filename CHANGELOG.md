@@ -13,6 +13,11 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **A citizenship number behind a label OCR misread is found and removed.** `ना.नं.`,
+  `ना.प.नं.`, `न.प्र.नं.`, `नत.प्र.नं.`, `ना.प्र.ते.`, `नागररकता नं.` and similar spellings
+  were known to neither the remover nor the scanner. The number's own shape,
+  `##-##-##-#####`, now counts with no label. Birth registration numbers
+  (`जन्मदर्ता प्र.प.नं.`) and `लाईसेन्स नं. ##-##-########` are removed at `strict`.
 - **A citizenship number after `ना.प्र.प्र.` with no `नं.` is found and removed.** The
   abbreviated label required its number marker, so `(ना.प्र.प्र. ####/### <district>)` was
   kept and the scanner reported the text clean. Without a marker the number must follow

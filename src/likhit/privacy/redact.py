@@ -555,6 +555,79 @@ DRIVING_LICENCE_LABEL_VALUE = re.compile(
     re.I,
 )
 
+#: One identifier behind a **misread** label: digit groups joined by a single printed
+#: separator; by a space or a line break alone only just before a closing bracket. The labels below are loose, so the
+#: value is strict: no ``YYYY/M/D`` date, no amount (``#,##,###``), no counted unit. The runs
+#: are possessive, so a refused value cannot be shortened until it passes.
+_MISREAD_VALUE = (
+    rf"(?P<val>(?<![{AD}])(?!(?:19|20|१९|२०)[{AD}]{{2}}[/\-–—.][{AD}]{{1,2}}[/\-–—.][{AD}]{{1,2}}(?![{AD}]))"
+    rf"[{AD}]++(?:[^\S\n]?[/\-–—.]{{1,2}}[^\S\n]?[{AD}]++)*+"
+    # A number wrapped or spaced in two is one number only when the bracket closes after it.
+    rf"(?:[^\S\n]?\s[{AD}][{AD}/\-–—]*+(?=[^\S\n]*\)))?+)"
+    rf"(?![,।][{AD}]){_COUNTED_UNIT}"
+)
+
+#: What may stand between the recognisable start of a misread label and its number: up to
+#: four short letter runs (``प.``, ``नम्बर``), dots and dashes, and one line break at the end.
+#: The private-use letters are glyphs the PDF font does not map (see ``font_based``).
+_MISREAD_PUNCT = r"[ \t\u00a0.,:ः;+\-–—]"
+_MISREAD_TAIL = (
+    rf"(?:{_MISREAD_PUNCT}*+(?!{_OTHER_FIELD_CUE.pattern}|पाना|फोन|मोबा|चेक|खाता|वडा)"
+    r"[\u0900-\u0902\u0904-\u0963\u0970-\u097f\U000f0000-\U000ffffd]{1,5}+){0,4}"
+    rf"{_MISREAD_PUNCT}*+(?:\n[^\S\n]*)?"
+)
+
+#: 🛑 **The citizenship label as OCR misreads it.** Text recognition turns ``ना.प्र.नं.`` into
+#: ``ना.नं.``, ``ना.प.नं.``, ``न.प्र.नं.``, ``नत.प्र.नं.``, ``ना.प्रा.नं.``, ``ना.प्र.ते.`` and
+#: ``नागरिकता`` into ``नागररकता`` or ``नागरीकता``. No rule knew them, so the number was kept
+#: and the scanner reported the text clean: a live search on 2026-12-26 found about 1,400
+#: public charge sheets with one.
+#:
+#: ⚠️ Three forms, each with its own anchor. A label that lost its first letters or its ``प्र``
+#: counts only right after ``(``, where charge sheets print it behind a name; ``ना.प्र`` with a
+#: misread ending counts anywhere; the full word needs a number marker. An undotted ``नाप``
+#: ("measurement") or ``नेपाल`` never starts a label, and ``न.पा.`` is a municipality.
+_CIT_MISREAD_LABEL = (
+    r"(?:\([^\S\n]*(?:"
+    r"ना[ंि]?[ .,\-–]*(?:प्(?:रा?)?|[.,\-–][ .,\-–]*(?:पा?|य|ज्र)(?=[ .,\-–]))"
+    r"|(?:नत|न[ोेीं]?|ला|जा)[^\S\n]*[.,\-–][ .,\-–]*(?:प्(?:रा?)?|प(?=[ .,\-–]))"
+    r"|ना[ .,\-–]+(?:ि[ .,\-–]+)?नं?(?![\u0900-\u0963\u0970-\u097f])"
+    r")"
+    r"|(?<![\u0900-\u097f])ना[^\S\n]*[.,\-–][ .,\-–]*प्(?:रा?)?)"
+    rf"{_MISREAD_TAIL}"
+    r"|ना?गा?[गरिी \t]{0,5}क(?:(?:त्)?ता|ला)(?:को)?\s*(?:प्रमाण\s*-?\s*पत्र|प्र\.?\s*प\.?)?(?:को)?\s*"
+    r"(?:नम्[बव]र|नं|न(?=[.:ः]))"
+    rf"{_MISREAD_PUNCT}*+(?:\n[^\S\n]*)?"
+)
+CITIZENSHIP_MISREAD_LABEL_VALUE = re.compile(
+    rf"(?P<label>{_CIT_MISREAD_LABEL}){_MISREAD_VALUE}"
+)
+
+#: 🛑 **The citizenship number's own shape, with no label**: ``##-##-##-#####`` (district,
+#: office, year, serial). The label may be unreadable or in another column. Four hyphenated
+#: groups of exactly these lengths; a longer code on either side refuses it.
+CITIZENSHIP_SHAPE_VALUE = re.compile(
+    rf"(?P<val>(?<![{AD}A-Za-z/.\-–—])[{AD}]{{2}}(?:[^\S\n]?[\-–—][^\S\n]?[{AD}]{{2}}){{2}}"
+    rf"[^\S\n]?[\-–—][^\S\n]?[{AD}]{{4,6}})(?![{AD}]|[/.\-–—][{AD}])"
+)
+
+#: A birth registration number (``जन्मदर्ता प्रमाणपत्र नं.``, ``ज.द.प्र.नं.``), which charge
+#: sheets print for a person with no citizenship certificate yet. The marker is required:
+#: ``जन्मदर्ता`` with a bare number is a municipality's count of registrations.
+BIRTH_REGISTRATION_LABEL_VALUE = re.compile(
+    r"(?P<label>(?:जन्म\s*(?:दर्त[ाी]|दताा|द\.)|\([^\S\n]*ज\.\s*द\.)(?:को)?[ .]*"
+    r"(?:प्रमाण\s*-?\s*पत्र|प्र\.?\s*(?:प्र\.?|प\.?)?|प\.|व्यक्तिगत(?:\s*परिचय)?)?(?:को)?\s*"
+    rf"(?:नम्[बव]र|नं|न(?=[.:ः])){_MISREAD_PUNCT}*+(?:\n[^\S\n]*)?)"
+    rf"{_MISREAD_VALUE}"
+)
+
+#: ``(लाईसेन्स नं. ##-##-########``: a driving licence named only as "licence". The label is
+#: also a trade or arms licence, so the smart-card licence's own shape is required.
+DRIVING_LICENCE_SHORT_LABEL_VALUE = re.compile(
+    rf"(?P<label>ला[इई]से?न्स[ .]*{_ID_CARD_MARKER}[ .:]*)"
+    rf"(?P<val>[{AD}]{{2}}[\-–—][{AD}]{{2,3}}[\-–—][{AD}]{{5,8}})(?![{AD}]|[/\-–—][{AD}])"
+)
+
 #: 🛑 **A foreign national's registration number with their embassy** -- a Special Court
 #: money-laundering order identifies an Indian national as ``<name> (भारतीय नागरिक
 #: रजिष्ट्रेसन नं. ####/####, भारतीय राजदूतावास काठमाडौँ, नेपाल)``. It is that person's
@@ -1084,6 +1157,9 @@ DIGIT_BOUNDS = {
 #: too, whose marker is optional -- see the 🛑 note on ``DIGIT_BOUNDS["citizenship"]``.
 RULE_DIGIT_BOUNDS: dict[re.Pattern[str], tuple[int, int]] = {
     CITIZENSHIP_ABBREVIATED_LABEL_VALUE: (3, 16),
+    # Looser labels, so a higher floor than the exact label's three digits.
+    CITIZENSHIP_MISREAD_LABEL_VALUE: (5, 16),
+    BIRTH_REGISTRATION_LABEL_VALUE: (5, 16),
     # A Nepali voter card number is all digits (8 on the cards seen); the EPIC rule keeps
     # its fixed seven digits behind three letters.
     VOTER_ID_DIGITS_LABEL_VALUE: (6, 12),
@@ -1145,6 +1221,12 @@ INLINE_RULES = (
     (
         "citizenship",
         CITIZENSHIP_ISSUED_IN_NAME_VALUE,
+        CITIZENSHIP,
+        RedactionMode.IDENTIFIERS,
+    ),
+    (
+        "citizenship",
+        CITIZENSHIP_MISREAD_LABEL_VALUE,
         CITIZENSHIP,
         RedactionMode.IDENTIFIERS,
     ),
@@ -1236,6 +1318,25 @@ INLINE_RULES = (
         RedactionMode.STRICT,
     ),
     ("identity_card", IDENTITY_CARD_LABEL_VALUE, IDENTITY_CARD, RedactionMode.STRICT),
+    (
+        "identity_card",
+        BIRTH_REGISTRATION_LABEL_VALUE,
+        IDENTITY_CARD,
+        RedactionMode.STRICT,
+    ),
+    (
+        "driving_licence",
+        DRIVING_LICENCE_SHORT_LABEL_VALUE,
+        DRIVING_LICENCE,
+        RedactionMode.STRICT,
+    ),
+    # Last: it has no label, so every labelled rule (a bank account above all) goes first.
+    (
+        "citizenship",
+        CITIZENSHIP_SHAPE_VALUE,
+        CITIZENSHIP,
+        RedactionMode.IDENTIFIERS,
+    ),
 )
 
 #: The tiers that remove a given rule, as a set per mode. Derived from :data:`INLINE_RULES`
