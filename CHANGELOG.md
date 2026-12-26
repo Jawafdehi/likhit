@@ -13,6 +13,10 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **A citizenship number after `ना.प्र.प्र.` with no `नं.` is found and removed.** The
+  abbreviated label required its number marker, so `(ना.प्र.प्र. ####/### <district>)` was
+  kept and the scanner reported the text clean. Without a marker the number must follow
+  the label directly and be grouped or at least four digits, so page and copy counts stay.
 - **Importing likhit no longer replaces a host's Sentry client.** `init_sentry()` now
   returns `False` when a Sentry client is already active, so `LIKHIT_SENTRY_DSN` only
   takes effect when likhit runs standalone.
