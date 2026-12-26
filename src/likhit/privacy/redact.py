@@ -560,7 +560,8 @@ DRIVING_LICENCE_LABEL_VALUE = re.compile(
 #: value is strict: no ``YYYY/M/D`` date, no amount (``#,##,###``), no counted unit. The runs
 #: are possessive, so a refused value cannot be shortened until it passes.
 _MISREAD_VALUE = (
-    rf"(?P<val>(?<![{AD}])(?!(?:19|20|१९|२०)[{AD}]{{2}}[/\-–—.][{AD}]{{1,2}}[/\-–—.][{AD}]{{1,2}}(?![{AD}]))"
+    rf"(?P<val>(?<![{AD}])(?!(?:19|20|१९|२०)[{AD}]{{2}}"
+    rf"(?:[^\S\n]?[/\-–—.][^\S\n]?[{AD}]{{1,2}}){{2}}(?![{AD}]))"
     rf"[{AD}]++(?:[^\S\n]?[/\-–—.]{{1,2}}[^\S\n]?[{AD}]++)*+"
     # A number wrapped or spaced in two is one number only when the bracket closes after it.
     rf"(?:[^\S\n]?\s[{AD}][{AD}/\-–—]*+(?=[^\S\n]*\)))?+)"
@@ -1397,6 +1398,26 @@ RULE_VALUE_ITEMS: dict[re.Pattern[str], re.Pattern[str]] = {
 }
 
 
+def _claimed_by_another_class(match: re.Match[str]) -> bool:
+    """Whether a labelled rule of another class takes this bare-shape number.
+
+    Asked here, not left to rule order, so the scanner counts it once and a narrower mode
+    does not mask a bank account or identity card it is meant to keep as a citizenship
+    number. The 200 characters before the number hold any label and its gap.
+    """
+
+    start, end = match.span("val")
+    for kind, pattern, _ in INLINE_PATTERNS:
+        if kind == "citizenship":
+            continue
+        for other in pattern.finditer(match.string, max(0, start - 200), end + 40):
+            for val, s, e in _match_values(other, kind):
+                if s < end and start < e:
+                    if _accept(val, kind, Counter(), RULE_DIGIT_BOUNDS.get(pattern)):
+                        return True
+    return False
+
+
 def _match_values(match: re.Match[str], kind: str) -> list[tuple[str, int, int]]:
     """Every ``(value, start, end)`` this match carried, in text order.
 
@@ -1422,6 +1443,8 @@ def _match_values(match: re.Match[str], kind: str) -> list[tuple[str, int, int]]
     if match.re is IDENTITY_CARD_LABEL_VALUE and _identity_card_excluded_before(match):
         # A card with its own class (or a PAN) behind a whitespace run the fixed-width
         # look-behinds cannot see -- see `_IDENTITY_CARD_EXCLUDED_BEFORE`.
+        return []
+    if match.re is CITIZENSHIP_SHAPE_VALUE and _claimed_by_another_class(match):
         return []
     items = RULE_VALUE_ITEMS.get(match.re, VALUE_ITEMS.get(kind))
     found = []

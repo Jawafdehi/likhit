@@ -128,6 +128,8 @@ def test_a_licence_with_the_driving_licence_shape(label):
         "(जि.पि.एस. १२.३४५६७८)",
         "(ना.नं. २०८०/०१/०२)",
         "(ना.नं. मिति २०८०/०१/०२)",
+        "(ना.नं. २०८०/ ०१/ ०२)",
+        "(ना.नं. २०८० / ०१ / ०२)",
         "(ना.प.नं. १,२३,४५६)",
         "(ना.न. १२३४५ जना)",
         "ना.नं. १२३४५६",
@@ -150,9 +152,23 @@ def test_ordinary_words_dates_amounts_and_codes_stay(text):
     assert redact_text(text, mode=RedactionMode.STRICT).text == text
 
 
-def test_a_labelled_bank_account_keeps_its_own_class():
-    out = redact_text("खाता नं. १२-३४-५६-७८९०१", mode=RedactionMode.STRICT).text
-    assert out == "खाता नं. [REDACTED:BANK-ACCOUNT-NO]"
+@pytest.mark.parametrize(
+    ("label", "kind", "mark"),
+    [
+        ("खाता नं.", "bank_account", "BANK-ACCOUNT-NO"),
+        ("परिचय पत्र नं.", "identity_card", "IDENTITY-CARD-NO"),
+        ("सवारी चालक अनुमति पत्र नं.", "driving_licence", "DRIVING-LICENCE-NO"),
+    ],
+)
+def test_another_labelled_class_keeps_the_same_shape(label, kind, mark):
+    text = f"{label} १२-३४-५६-७८९०१"
+    counts = scan_text(text)[0]
+    assert counts["citizenship"] == 0
+    # The bank-account scanner wants an unbroken digit run, so it never counts this one.
+    assert counts[kind] == (kind != "bank_account")
+    assert redact_text(text, mode=RedactionMode.IDENTIFIERS).text == text
+    out = redact_text(text, mode=RedactionMode.STRICT).text
+    assert out == f"{label} [REDACTED:{mark}]"
 
 
 @pytest.mark.parametrize(
