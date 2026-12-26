@@ -555,6 +555,90 @@ DRIVING_LICENCE_LABEL_VALUE = re.compile(
     re.I,
 )
 
+#: The citizenship number's own shape, ``##-##-##-#####`` (district, office, year, serial). The
+#: page may wrap after a hyphen: up to three blanks, one line break, three more. Bounded, so
+#: it stays fast and never crosses an empty line or a table bar.
+_CIT_SHAPE_HYPHEN = r"[^\S\n]?[\-–—][^\S\n]{0,3}(?:\n[^\S\n]{0,3})?"
+_CIT_SHAPE = (
+    rf"[{AD}]{{2}}(?:{_CIT_SHAPE_HYPHEN}[{AD}]{{2}}){{2}}{_CIT_SHAPE_HYPHEN}[{AD}]{{4,6}}"
+    rf"(?![{AD}]|[/.\-–—][{AD}])"
+)
+
+#: One identifier behind a **misread** label: digit groups joined by a single printed
+#: separator; by a space or a line break alone only just before a closing bracket. The labels below are loose, so the
+#: value is strict: no ``YYYY/M/D`` date, no amount (``#,##,###``), no counted unit. The runs
+#: are possessive, so a refused value cannot be shortened until it passes.
+_MISREAD_VALUE = (
+    rf"(?P<val>(?<![{AD}])(?!(?:19|20|१९|२०)[{AD}]{{2}}"
+    rf"(?:[^\S\n]?[/\-–—.][^\S\n]?[{AD}]{{1,2}}){{2}}(?![{AD}]))"
+    # Only the full citizenship shape may wrap: a looser run would join the next line's number.
+    rf"(?>{_CIT_SHAPE}|[{AD}]++(?:[^\S\n]?[/\-–—.]{{1,2}}[^\S\n]?[{AD}]++)*+"
+    # A number wrapped or spaced in two is one number only when the bracket closes after it.
+    rf"(?:[^\S\n]?\s[{AD}][{AD}/\-–—]*+(?=[^\S\n]*\)))?+))"
+    rf"(?![,।][{AD}]){_COUNTED_UNIT}"
+)
+
+#: What may stand between the recognisable start of a misread label and its number: up to
+#: four short letter runs (``प.``, ``नम्बर``), dots and dashes, and one line break at the end.
+#: The private-use letters are glyphs the PDF font does not map (see ``font_based``).
+_MISREAD_PUNCT = r"[ \t\u00a0.,:ः;+\-–—]"
+_MISREAD_TAIL = (
+    rf"(?:{_MISREAD_PUNCT}*+(?!{_OTHER_FIELD_CUE.pattern}|पाना|फोन|मोबा|चेक|खाता|वडा)"
+    r"[\u0900-\u0902\u0904-\u0963\u0970-\u097f\U000f0000-\U000ffffd]{1,5}+){0,4}"
+    rf"{_MISREAD_PUNCT}*+(?:\n[^\S\n]*)?"
+)
+
+#: 🛑 **The citizenship label as OCR misreads it.** Text recognition turns ``ना.प्र.नं.`` into
+#: ``ना.नं.``, ``ना.प.नं.``, ``न.प्र.नं.``, ``नत.प्र.नं.``, ``ना.प्रा.नं.``, ``ना.प्र.ते.`` and
+#: ``नागरिकता`` into ``नागररकता`` or ``नागरीकता``. No rule knew them, so the number was kept
+#: and the scanner reported the text clean: a live search on 2026-12-26 found about 1,400
+#: public charge sheets with one.
+#:
+#: ⚠️ Three forms, each with its own anchor. A label that lost its first letters or its ``प्र``
+#: counts only right after ``(``, where charge sheets print it behind a name; ``ना.प्र`` with a
+#: misread ending counts anywhere; the full word needs a number marker. An undotted ``नाप``
+#: ("measurement") or ``नेपाल`` never starts a label, and ``न.पा.`` is a municipality.
+_CIT_MISREAD_LABEL = (
+    r"(?:\([^\S\n]*(?:"
+    r"ना[ंि]?[ .,\-–]*(?:प्(?:रा?)?|[.,\-–][ .,\-–]*(?:पा?|य|ज्र)(?=[ .,\-–]))"
+    r"|(?:नत|न[ोेीं]?|ला|जा)[^\S\n]*[.,\-–][ .,\-–]*(?:प्(?:रा?)?|प(?=[ .,\-–]))"
+    r"|ना[ .,\-–]+(?:ि[ .,\-–]+)?नं?(?![\u0900-\u0963\u0970-\u097f])"
+    r")"
+    r"|(?<![\u0900-\u097f])ना[^\S\n]*[.,\-–][ .,\-–]*प्(?:रा?)?)"
+    rf"{_MISREAD_TAIL}"
+    r"|ना?गा?[गरिी \t]{0,5}क(?:(?:त्)?ता|ला)(?:को)?\s*(?:प्रमाण\s*-?\s*पत्र|प्र\.?\s*प\.?)?(?:को)?\s*"
+    r"(?:नम्[बव]र|नं|न(?=[.:ः]))"
+    rf"{_MISREAD_PUNCT}*+(?:\n[^\S\n]*)?"
+)
+CITIZENSHIP_MISREAD_LABEL_VALUE = re.compile(
+    rf"(?P<label>{_CIT_MISREAD_LABEL}){_MISREAD_VALUE}"
+)
+
+#: 🛑 **The citizenship shape with no label.** The label may be unreadable or in another
+#: column. Four hyphenated groups of exactly these lengths; a longer code on either side
+#: refuses it. A dot just before may end a label (``ना।प्र.``), so it refuses only after a
+#: digit or a Latin letter.
+CITIZENSHIP_SHAPE_VALUE = re.compile(
+    rf"(?P<val>(?<![{AD}A-Za-z/\-–—])(?<![{AD}A-Za-z]\.){_CIT_SHAPE})"
+)
+
+#: A birth registration number (``जन्मदर्ता प्रमाणपत्र नं.``, ``ज.द.प्र.नं.``), which charge
+#: sheets print for a person with no citizenship certificate yet. The marker is required:
+#: ``जन्मदर्ता`` with a bare number is a municipality's count of registrations.
+BIRTH_REGISTRATION_LABEL_VALUE = re.compile(
+    r"(?P<label>(?:जन्म\s*(?:दर्त[ाी]|दताा|द\.)|\([^\S\n]*ज\.\s*द\.)(?:को)?[ .]*"
+    r"(?:प्रमाण\s*-?\s*पत्र|प्र\.?\s*(?:प्र\.?|प\.?)?|प\.|व्यक्तिगत(?:\s*परिचय)?)?(?:को)?\s*"
+    rf"(?:नम्[बव]र|नं|न(?=[.:ः])){_MISREAD_PUNCT}*+(?:\n[^\S\n]*)?)"
+    rf"{_MISREAD_VALUE}"
+)
+
+#: ``(लाईसेन्स नं. ##-##-########``: a driving licence named only as "licence". The label is
+#: also a trade or arms licence, so the smart-card licence's own shape is required.
+DRIVING_LICENCE_SHORT_LABEL_VALUE = re.compile(
+    rf"(?P<label>ला[इई]से?न्स[ .]*{_ID_CARD_MARKER}[ .:]*)"
+    rf"(?P<val>[{AD}]{{2}}[\-–—][{AD}]{{2,3}}[\-–—][{AD}]{{5,8}})(?![{AD}]|[/\-–—][{AD}])"
+)
+
 #: 🛑 **A foreign national's registration number with their embassy** -- a Special Court
 #: money-laundering order identifies an Indian national as ``<name> (भारतीय नागरिक
 #: रजिष्ट्रेसन नं. ####/####, भारतीय राजदूतावास काठमाडौँ, नेपाल)``. It is that person's
@@ -1084,6 +1168,9 @@ DIGIT_BOUNDS = {
 #: too, whose marker is optional -- see the 🛑 note on ``DIGIT_BOUNDS["citizenship"]``.
 RULE_DIGIT_BOUNDS: dict[re.Pattern[str], tuple[int, int]] = {
     CITIZENSHIP_ABBREVIATED_LABEL_VALUE: (3, 16),
+    # Looser labels, so a higher floor than the exact label's three digits.
+    CITIZENSHIP_MISREAD_LABEL_VALUE: (5, 16),
+    BIRTH_REGISTRATION_LABEL_VALUE: (5, 16),
     # A Nepali voter card number is all digits (8 on the cards seen); the EPIC rule keeps
     # its fixed seven digits behind three letters.
     VOTER_ID_DIGITS_LABEL_VALUE: (6, 12),
@@ -1145,6 +1232,12 @@ INLINE_RULES = (
     (
         "citizenship",
         CITIZENSHIP_ISSUED_IN_NAME_VALUE,
+        CITIZENSHIP,
+        RedactionMode.IDENTIFIERS,
+    ),
+    (
+        "citizenship",
+        CITIZENSHIP_MISREAD_LABEL_VALUE,
         CITIZENSHIP,
         RedactionMode.IDENTIFIERS,
     ),
@@ -1236,6 +1329,25 @@ INLINE_RULES = (
         RedactionMode.STRICT,
     ),
     ("identity_card", IDENTITY_CARD_LABEL_VALUE, IDENTITY_CARD, RedactionMode.STRICT),
+    (
+        "identity_card",
+        BIRTH_REGISTRATION_LABEL_VALUE,
+        IDENTITY_CARD,
+        RedactionMode.STRICT,
+    ),
+    (
+        "driving_licence",
+        DRIVING_LICENCE_SHORT_LABEL_VALUE,
+        DRIVING_LICENCE,
+        RedactionMode.STRICT,
+    ),
+    # Last: it has no label, so every labelled rule (a bank account above all) goes first.
+    (
+        "citizenship",
+        CITIZENSHIP_SHAPE_VALUE,
+        CITIZENSHIP,
+        RedactionMode.IDENTIFIERS,
+    ),
 )
 
 #: The tiers that remove a given rule, as a set per mode. Derived from :data:`INLINE_RULES`
@@ -1296,6 +1408,26 @@ RULE_VALUE_ITEMS: dict[re.Pattern[str], re.Pattern[str]] = {
 }
 
 
+def _claimed_by_another_class(match: re.Match[str]) -> bool:
+    """Whether a labelled rule of another class takes this bare-shape number.
+
+    Asked here, not left to rule order, so the scanner counts it once and a narrower mode
+    does not mask a bank account or identity card it is meant to keep as a citizenship
+    number. The 200 characters before the number hold any label and its gap.
+    """
+
+    start, end = match.span("val")
+    for kind, pattern, _ in INLINE_PATTERNS:
+        if kind == "citizenship":
+            continue
+        for other in pattern.finditer(match.string, max(0, start - 200), end + 40):
+            for val, s, e in _match_values(other, kind):
+                if s < end and start < e:
+                    if _accept(val, kind, Counter(), RULE_DIGIT_BOUNDS.get(pattern)):
+                        return True
+    return False
+
+
 def _match_values(match: re.Match[str], kind: str) -> list[tuple[str, int, int]]:
     """Every ``(value, start, end)`` this match carried, in text order.
 
@@ -1321,6 +1453,8 @@ def _match_values(match: re.Match[str], kind: str) -> list[tuple[str, int, int]]
     if match.re is IDENTITY_CARD_LABEL_VALUE and _identity_card_excluded_before(match):
         # A card with its own class (or a PAN) behind a whitespace run the fixed-width
         # look-behinds cannot see -- see `_IDENTITY_CARD_EXCLUDED_BEFORE`.
+        return []
+    if match.re is CITIZENSHIP_SHAPE_VALUE and _claimed_by_another_class(match):
         return []
     items = RULE_VALUE_ITEMS.get(match.re, VALUE_ITEMS.get(kind))
     found = []

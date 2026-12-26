@@ -34,7 +34,8 @@ CIT_LINE = f"ना.प्र.नं. {CIT} बुझेको"
 GARBLED = "12-34-56-78981"
 GARBLED_LINE = f"ALIA, {GARBLED} बुझेको"
 # Only the first six digits survive: too far for a line match, enough to name the page.
-PARTIAL_LINE = "ALIA, 12-34-56-00000 बुझेको"
+# The misread `/` keeps it out of the bare `##-##-##-#####` rule, which would burn it.
+PARTIAL_LINE = "ALIA, 12-34-56/00000 बुझेको"
 TRANSCRIPT = f"{PLAIN_LINE}\n{CIT_LINE}\n"
 
 

@@ -35,6 +35,10 @@ from .redact import (
     BANK_LIST_VALUE,
     BANK_NAME_VALUE,
     BANK_TRAILING_LABEL_VALUE,
+    BIRTH_REGISTRATION_LABEL_VALUE,
+    CITIZENSHIP_MISREAD_LABEL_VALUE,
+    CITIZENSHIP_SHAPE_VALUE,
+    DRIVING_LICENCE_SHORT_LABEL_VALUE,
     CITIZENSHIP_ABBREVIATED_LABEL_VALUE,
     CITIZENSHIP_ISSUED_IN_NAME_VALUE,
     DRIVING_LICENCE_LABEL_VALUE,
@@ -410,6 +414,8 @@ RULE_COUNTED: dict[str, tuple[re.Pattern[str], ...]] = {
     "citizenship": (
         CITIZENSHIP_ISSUED_IN_NAME_VALUE,
         CITIZENSHIP_ABBREVIATED_LABEL_VALUE,
+        CITIZENSHIP_MISREAD_LABEL_VALUE,
+        CITIZENSHIP_SHAPE_VALUE,
     ),
     "bank_account": (BANK_NAME_VALUE, BANK_TRAILING_LABEL_VALUE, BANK_LIST_VALUE),
     "passport": (PASSPORT_LABEL_VALUE,),
@@ -418,9 +424,12 @@ RULE_COUNTED: dict[str, tuple[re.Pattern[str], ...]] = {
     "aadhaar": (AADHAAR_LABEL_VALUE,),
     "refugee_id": (REFUGEE_ID_LABEL_VALUE,),
     "imei": (IMEI_LABEL_VALUE,),
-    "driving_licence": (DRIVING_LICENCE_LABEL_VALUE,),
+    "driving_licence": (
+        DRIVING_LICENCE_LABEL_VALUE,
+        DRIVING_LICENCE_SHORT_LABEL_VALUE,
+    ),
     "foreign_registration": (FOREIGN_REGISTRATION_LABEL_VALUE,),
-    "identity_card": (IDENTITY_CARD_LABEL_VALUE,),
+    "identity_card": (IDENTITY_CARD_LABEL_VALUE, BIRTH_REGISTRATION_LABEL_VALUE),
 }
 
 # --- name-shaped: needs a denominator --------------------------------------
@@ -511,8 +520,13 @@ def scan_text(t: str) -> tuple[Counter, Counter]:
     for k, rx in LABELLED.items():
         hp[k] = len(rx.findall(t))
     # Shapes whose detector IS their remover -- see `redact.count_rule_values`.
+    # The misread-label and bare-shape citizenship rules also reach a number LABELLED has
+    # just counted, so those spans are blanked first and one number is counted once.
     for k, patterns in RULE_COUNTED.items():
-        hp[k] += count_rule_values(t, patterns)
+        rest = t
+        if k == "citizenship":
+            rest = LABELLED[k].sub(lambda m: "\n" * len(m.group(0)), t)
+        hp[k] += count_rule_values(rest, patterns)
 
     ns = Counter()
     shri_total = shri_personal = 0
