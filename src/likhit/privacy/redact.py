@@ -101,9 +101,9 @@ _CIT_LABEL = (
 #: directly and be grouped (``####/###``) or at least four digits not followed by ``साल``.
 #: ``ना.प्र.प. पाना ३`` and ``ना.प्र. २ प्रति`` count pages and copies.
 _CIT_UNMARKED_LABEL = (
-    rf"ना\.\s*प्र(?:र्)?\.\s*(?:प(?:्र(?:र्)?|त्र)?\.?)?"
+    rf"ना\.\s*प्र(?:र्)?\.\s*(?:प(?:्र(?:र्)?|त्र)?\.?)?ः?"
     rf"(?=[^\S\n]*[:ः\-]?[^\S\n]*(?:[{AD}]+[^\S\n]?[/\-–—][^\S\n]?[{AD}]"
-    rf"|[{AD}]{{4,}}(?![{AD}।]|[^\S\n]*साल)))"
+    rf"|[{AD}]{{4,}}(?![{AD}]|।[{AD}]|[^\S\n]*साल)))"
 )
 
 #: The abbreviated certificate label, ``ना.प्र.नं.``, with its own rule
