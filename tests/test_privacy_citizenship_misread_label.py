@@ -87,6 +87,30 @@ def test_the_bare_shape_and_split_numbers(text, value):
     _assert_only_the_value_goes(text, value)
 
 
+@pytest.mark.parametrize("gap", ["\n", " \n", "\n ", "  ", " \n  ", "\r\n"])
+@pytest.mark.parametrize("before", ["राम तामाङ (", "राम तामाङ (ना.नं.", "(ना.प्र.नं. "])
+def test_a_blank_run_or_line_break_after_a_hyphen(before, gap):
+    for value in (
+        f"१२-{gap}३४-५६-७८९०१",
+        f"१२-३४-{gap}५६-७८९०१",
+        f"१२-३४-५६-{gap}७८९०१",
+    ):
+        _assert_only_the_value_goes(f"{before}{value}, खोटाङ)", value)
+
+
+@pytest.mark.parametrize("label", ["(ना।प्र.", "ना.नं.", "(नक्षप.नं."])
+def test_the_bare_shape_right_after_a_label_dot(label):
+    _assert_only_the_value_goes(f"राम तामाङ {label}१२-३४-५६-७८९०१)", "१२-३४-५६-७८९०१")
+
+
+@pytest.mark.parametrize(
+    "after", ["२. राम", "९८०००००००० राम", "२०८०/०१/०२", "१२३४५६/७८९"]
+)
+def test_a_looser_number_never_joins_the_next_line(after):
+    out = redact_text(f"(ना.नं. १२३४५६/७८९-\n{after}", mode=RedactionMode.STRICT).text
+    assert out.startswith("(ना.नं. [REDACTED:CITIZENSHIP-NO]-\n")
+
+
 @pytest.mark.parametrize(
     "label",
     [
@@ -143,6 +167,11 @@ def test_a_licence_with_the_driving_licence_shape(label):
         "०८०-CR-१२३४",
         "१२-३४-५६-७८९०१-२३",
         "A-१२-३४-५६-७८९०१",
+        "५.१२-३४-५६-७८९०१",
+        "No.१२-३४-५६-७८९०१",
+        "१२-३४-५६-\n\n७८९०१",
+        "| १२-३४-५६- |\n| ७८९०१ |",
+        "१२-३४-५६-    ७८९०१",
     ],
 )
 def test_ordinary_words_dates_amounts_and_codes_stay(text):
@@ -178,4 +207,5 @@ def test_a_long_blank_run_is_not_slow(label):
     start = time.perf_counter()
     scan_text(label + " " * 3000 + "क")
     scan_text((label + " ") * 1000)
+    scan_text(label + "१२-  \n  " * 2000)
     assert time.perf_counter() - start < 5

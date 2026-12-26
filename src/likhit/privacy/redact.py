@@ -555,6 +555,15 @@ DRIVING_LICENCE_LABEL_VALUE = re.compile(
     re.I,
 )
 
+#: The citizenship number's own shape, ``##-##-##-#####`` (district, office, year, serial). The
+#: page may wrap after a hyphen: up to three blanks, one line break, three more. Bounded, so
+#: it stays fast and never crosses an empty line or a table bar.
+_CIT_SHAPE_HYPHEN = r"[^\S\n]?[\-–—][^\S\n]{0,3}(?:\n[^\S\n]{0,3})?"
+_CIT_SHAPE = (
+    rf"[{AD}]{{2}}(?:{_CIT_SHAPE_HYPHEN}[{AD}]{{2}}){{2}}{_CIT_SHAPE_HYPHEN}[{AD}]{{4,6}}"
+    rf"(?![{AD}]|[/.\-–—][{AD}])"
+)
+
 #: One identifier behind a **misread** label: digit groups joined by a single printed
 #: separator; by a space or a line break alone only just before a closing bracket. The labels below are loose, so the
 #: value is strict: no ``YYYY/M/D`` date, no amount (``#,##,###``), no counted unit. The runs
@@ -562,9 +571,10 @@ DRIVING_LICENCE_LABEL_VALUE = re.compile(
 _MISREAD_VALUE = (
     rf"(?P<val>(?<![{AD}])(?!(?:19|20|१९|२०)[{AD}]{{2}}"
     rf"(?:[^\S\n]?[/\-–—.][^\S\n]?[{AD}]{{1,2}}){{2}}(?![{AD}]))"
-    rf"[{AD}]++(?:[^\S\n]?[/\-–—.]{{1,2}}[^\S\n]?[{AD}]++)*+"
+    # Only the full citizenship shape may wrap: a looser run would join the next line's number.
+    rf"(?>{_CIT_SHAPE}|[{AD}]++(?:[^\S\n]?[/\-–—.]{{1,2}}[^\S\n]?[{AD}]++)*+"
     # A number wrapped or spaced in two is one number only when the bracket closes after it.
-    rf"(?:[^\S\n]?\s[{AD}][{AD}/\-–—]*+(?=[^\S\n]*\)))?+)"
+    rf"(?:[^\S\n]?\s[{AD}][{AD}/\-–—]*+(?=[^\S\n]*\)))?+))"
     rf"(?![,।][{AD}]){_COUNTED_UNIT}"
 )
 
@@ -604,12 +614,12 @@ CITIZENSHIP_MISREAD_LABEL_VALUE = re.compile(
     rf"(?P<label>{_CIT_MISREAD_LABEL}){_MISREAD_VALUE}"
 )
 
-#: 🛑 **The citizenship number's own shape, with no label**: ``##-##-##-#####`` (district,
-#: office, year, serial). The label may be unreadable or in another column. Four hyphenated
-#: groups of exactly these lengths; a longer code on either side refuses it.
+#: 🛑 **The citizenship shape with no label.** The label may be unreadable or in another
+#: column. Four hyphenated groups of exactly these lengths; a longer code on either side
+#: refuses it. A dot just before may end a label (``ना।प्र.``), so it refuses only after a
+#: digit or a Latin letter.
 CITIZENSHIP_SHAPE_VALUE = re.compile(
-    rf"(?P<val>(?<![{AD}A-Za-z/.\-–—])[{AD}]{{2}}(?:[^\S\n]?[\-–—][^\S\n]?[{AD}]{{2}}){{2}}"
-    rf"[^\S\n]?[\-–—][^\S\n]?[{AD}]{{4,6}})(?![{AD}]|[/.\-–—][{AD}])"
+    rf"(?P<val>(?<![{AD}A-Za-z/\-–—])(?<![{AD}A-Za-z]\.){_CIT_SHAPE})"
 )
 
 #: A birth registration number (``जन्मदर्ता प्रमाणपत्र नं.``, ``ज.द.प्र.नं.``), which charge
