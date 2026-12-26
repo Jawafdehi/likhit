@@ -94,6 +94,20 @@ _CIT_LABEL = (
     r"|citizenship(?:\s*certificate)?(?:\s*(?:no\.?|number))?)"
 )
 
+#: ``ना.प्र.प्र. ####/###``: the abbreviated label with no number marker at all. Charge
+#: sheets print a citizenship number behind it, and the scanner called them clean.
+#:
+#: With no marker, the number itself has to say what it is: it must follow the label
+#: directly and be grouped (``####/###``) or at least three digits not followed by ``साल``
+#: or a counting word. ``ना.प्र.प. पाना ३`` and ``ना.प्र. १२५ प्रति`` count pages and copies.
+#: The dot after ``ना`` is required (a space may precede it); the later dots are often missing.
+_CIT_UNMARKED_LABEL = (
+    rf"ना\s*+\.\s*+प्र(?:र्)?\s*+\.?\s*+(?:प(?:्र(?:र्)?|त्र)?(?:\s*+\.)?)?ः?"
+    rf"(?=[^\S\n]*[:ः\-]?[^\S\n]*(?:[{AD}]+[^\S\n]?[/\-–—][^\S\n]?[{AD}]"
+    rf"|[{AD}]{{3,}}(?![{AD}]|।[{AD}]"
+    rf"|[^\S\n]*(?:साल|प्रति|पाना|पेज|पृष्ठ|थान|वटा|ओटा|जना))))"
+)
+
 #: The abbreviated certificate label, ``ना.प्र.नं.``, with its own rule
 #: (:data:`CITIZENSHIP_ABBREVIATED_LABEL_VALUE`) because it reaches values the spelled-out
 #: label must not.
@@ -124,10 +138,15 @@ _CIT_LABEL = (
 #:   dotted form: an undotted ``नापन…`` is an ordinary word stem.
 #: - ``अ.ना.नं.`` -- the अंगीकृत (naturalised) citizenship number, again fully dotted, since
 #:   a bare ``अना`` begins ordinary words.
+#:
+#: The marker may also be missing altogether: see :data:`_CIT_UNMARKED_LABEL`.
 CIT_ABBREVIATED_LABEL = (
-    r"(?:ना\.?\s*प्र(?:र्)?\.?\s*(?:(?:प(?:्र|त्र)?|न)\.?\s*)?(?:र्)?नं?"
+    # A space may stand before any of the dots (``ना .प्र.नं.``), as OCR often prints it.
+    # The runs are possessive (``\s*+``): backtracking over them is cubic in a blank run.
+    r"(?:ना\s*+\.?\s*+प्र(?:र्)?\s*+\.?\s*+(?:(?:प(?:्र|त्र)?|न)\s*+\.?\s*+)?(?:र्)?नं?"
     r"|ना\.\s*प\.\s*प\.\s*नं?"
-    r"|अ\.\s*ना\.\s*नं?)"
+    r"|अ\.\s*ना\.\s*नं?"
+    rf"|{_CIT_UNMARKED_LABEL})"
     # The marker ends the label: a following letter or vowel sign means the ``न`` was the
     # start of the next word (``ना.प्र.नियमावली २०८१``), whose year is not an identifier.
     r"(?![\u0900-\u0963\u0970-\u097f])\.?"
