@@ -1385,7 +1385,7 @@ def _is_garbled_orphan(text: str) -> bool:
 def _has_severe_noise(text: str) -> bool:
     """Whether a fragment is noisy enough to be worth a token-wise variant merge.
 
-    \ud83d\uded1 **This is the SECOND consumer of the ikar patterns, and it is not a ranking
+    🛑 **This is the SECOND consumer of the ikar patterns, and it is not a ranking
     function.** It gates the token-wise merge in :func:`_choose_fragment_text`, which
     runs on the shipped extraction path (:func:`_merge_fragment_variants`) over the
     raw-vs-cmap-repaired document pair. So narrowing any pattern above prices two
