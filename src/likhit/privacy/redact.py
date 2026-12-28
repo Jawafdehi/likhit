@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from ..devanagari import ANY_DIGITS as AD
@@ -382,6 +382,29 @@ CITIZENSHIP_ISSUED_IN_NAME_VALUE = re.compile(
     r"(?P<label>जारी\s*भएको[^\S\n]*\n?[^\S\n]*)"
     rf"(?P<val>{_value_window(_CIT_LEGACY_SEPARATORS, 2, 24)})"
     rf"(?=\s*नम्[बव]रको\s[^।\n|]{{0,40}}?को\s*नाममा\s*(?:जारी\s*भएको\s*)?नागरिकता)",
+)
+
+#: 🛑 **A citizenship number printed BEFORE its label**: ``१२३४५६ नं. को नागरिकता प्रमाणपत्र``,
+#: ``१२-३४-५६-७८९०१ नम्बरको नेपाली नागरिकता``. Every rule above reads label first.
+#:
+#: ⚠️ The number marker is REQUIRED: ``१२३४५६ जनालाई नागरिकता`` is a count. A full date is
+#: refused, and so is a case number whose subject is citizenship (``०००-C1-१२३४ नं. को नागरिकता
+#: सम्बन्धि कसूर``): by the letter inside it, and by the word after the label.
+#:
+#: 🛑 The value is read WHOLE, spaces and a line break around its separators included. A
+#: narrower window started again after the gap and left the first half in the text with a
+#: residue of zero. Dates are refused afterwards (:func:`_is_full_date`) for the same reason.
+_ONE_BREAK = r"[^\S\n]*+(?:\n[^\S\n]*+)?"
+CITIZENSHIP_NUMBER_FIRST_VALUE = re.compile(
+    rf"(?<![{AD}A-Za-z])(?<![{AD}A-Za-z][/.,{DANDA}\-–—])"
+    # A danda followed by a space ends a sentence; a dash that opens a line is a bullet.
+    rf"(?P<val>[{AD}](?:[{AD}]|(?:{_ONE_BREAK}/{_ONE_BREAK}|[^\S\n]*+[\-–—]{_ONE_BREAK}|{DANDA})"
+    rf"(?=[{AD}])){{2,64}})(?![{AD}])"
+    rf"(?P<label>{_ONE_BREAK}(?:नम्[बव]र|नं)\.?{_ONE_BREAK}(?:को{_ONE_BREAK})?"
+    rf"(?:नेपाल\S{{0,6}}{_ONE_BREAK})?(?:नागरिकता|ना\.[^\S\n]*प्र\.))"
+    # The case words are listed: with any word allowed, `नागरिकता लिई मुद्दा दायर` kept its number.
+    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:प्रमाण[^\S\n]*पत्र[^\s{DANDA}|]*{_ONE_BREAK})?"
+    rf"(?:(?:सम्बन्ध|बदर|रद्द|किर्ते)[^\s{DANDA}|]*{_ONE_BREAK}){{0,2}}(?:मुद्दा|कसूर))",
 )
 
 #: 🛑 **A refugee identity card number.** The JAW-74 verdict concerns a fake Bhutanese-refugee
@@ -1059,12 +1082,15 @@ DIGIT_BOUNDS = {
 
 #: Per-RULE bounds that override :data:`DIGIT_BOUNDS` for one pattern of a kind.
 #:
-#: 🛑 Exists for one rule: :data:`CITIZENSHIP_ABBREVIATED_LABEL_VALUE`, whose label always
+#: 🛑 Made for :data:`CITIZENSHIP_ABBREVIATED_LABEL_VALUE`, whose label always
 #: carries its number marker and whose real values include three-digit serials. Lowering
 #: the citizenship floor for the whole kind would hand that floor to the spelled-out label
 #: too, whose marker is optional -- see the 🛑 note on ``DIGIT_BOUNDS["citizenship"]``.
 RULE_DIGIT_BOUNDS: dict[re.Pattern[str], tuple[int, int]] = {
     CITIZENSHIP_ABBREVIATED_LABEL_VALUE: (3, 16),
+    # Its marker is required too. The ceiling is the window's: refusing a long value (a list,
+    # or a date joined on by a dash) would leave the number in the text, uncounted.
+    CITIZENSHIP_NUMBER_FIRST_VALUE: (3, 65),
     # A Nepali voter card number is all digits (8 on the cards seen); the EPIC rule keeps
     # its fixed seven digits behind three letters.
     VOTER_ID_DIGITS_LABEL_VALUE: (6, 12),
@@ -1126,6 +1152,12 @@ INLINE_RULES = (
     (
         "citizenship",
         CITIZENSHIP_ISSUED_IN_NAME_VALUE,
+        CITIZENSHIP,
+        RedactionMode.IDENTIFIERS,
+    ),
+    (
+        "citizenship",
+        CITIZENSHIP_NUMBER_FIRST_VALUE,
         CITIZENSHIP,
         RedactionMode.IDENTIFIERS,
     ),
@@ -1277,6 +1309,18 @@ RULE_VALUE_ITEMS: dict[re.Pattern[str], re.Pattern[str]] = {
 }
 
 
+def _is_full_date(value: str) -> bool:
+    """Year, month and day in either order, with one kind of separator."""
+
+    parts = [int(run) for run in re.findall(rf"[{AD}]+", value)]
+    if len(parts) != 3 or len(set(re.findall(rf"[^\s{AD}]", value))) != 1:
+        return False
+    return any(
+        YEAR_RANGE[0] <= year <= YEAR_RANGE[1] and 1 <= month <= 12 and 1 <= day <= 32
+        for year, month, day in (parts, parts[::-1])
+    )
+
+
 def _match_values(match: re.Match[str], kind: str) -> list[tuple[str, int, int]]:
     """Every ``(value, start, end)`` this match carried, in text order.
 
@@ -1302,6 +1346,8 @@ def _match_values(match: re.Match[str], kind: str) -> list[tuple[str, int, int]]
     if match.re is IDENTITY_CARD_LABEL_VALUE and _identity_card_excluded_before(match):
         # A card with its own class (or a PAN) behind a whitespace run the fixed-width
         # look-behinds cannot see -- see `_IDENTITY_CARD_EXCLUDED_BEFORE`.
+        return []
+    if match.re is CITIZENSHIP_NUMBER_FIRST_VALUE and _is_full_date(match["val"]):
         return []
     items = RULE_VALUE_ITEMS.get(match.re, VALUE_ITEMS.get(kind))
     found = []
@@ -1462,7 +1508,11 @@ def iter_inline_targets(
                 )
 
 
-def count_rule_values(text: str, patterns: tuple[re.Pattern[str], ...]) -> int:
+def count_rule_values(
+    text: str,
+    patterns: tuple[re.Pattern[str], ...],
+    counted_ends: Sequence[int] = (),
+) -> int:
     """How many values ``patterns`` would remove from ``text``, guards included.
 
     🛑 **For the scanner, so the residue check and the remover cannot disagree.** The
@@ -1481,6 +1531,9 @@ def count_rule_values(text: str, patterns: tuple[re.Pattern[str], ...]) -> int:
     the trailing-label rule, and :func:`redact` removes it once (the second rule runs on
     text the first has already rewritten), so counting per pattern would report a residue
     of two where one value was ever present.
+
+    ``counted_ends`` are the ends of values another detector has already counted; a value
+    holding one of them is not counted again.
     """
 
     rules = {pattern: kind for kind, pattern, _, _ in INLINE_RULES}
@@ -1492,7 +1545,10 @@ def count_rule_values(text: str, patterns: tuple[re.Pattern[str], ...]) -> int:
             for val, start, end in _match_values(match, kind):
                 if _accept(val, kind, scratch, RULE_DIGIT_BOUNDS.get(pattern)):
                     seen.add((start, end))
-    return len(seen)
+    return sum(
+        not any(start < counted <= end for counted in counted_ends)
+        for start, end in seen
+    )
 
 
 def redact(
