@@ -399,7 +399,7 @@ CITIZENSHIP_NUMBER_FIRST_VALUE = re.compile(
     rf"(?P<val>[{AD}](?:[{AD}]|[\-–—/{DANDA}][^\S\n]?(?=[{AD}])){{2,24}})(?![{AD}])"
     rf"(?P<label>{_ONE_BREAK}(?:नम्[बव]र|नं)\.?{_ONE_BREAK}(?:को{_ONE_BREAK})?"
     rf"(?:नेपाल\S{{0,6}}{_ONE_BREAK})?(?:नागरिकता|ना\.[^\S\n]*प्र\.))"
-    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:सम्बन्ध[िी]|(?:[^\s{DANDA}|]+{_ONE_BREAK})?मुद्दा))",
+    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:सम्बन्ध(?:ि(?!त)|ी)|(?:[^\s{DANDA}|]+{_ONE_BREAK})?मुद्दा))",
 )
 
 #: 🛑 **A refugee identity card number.** The JAW-74 verdict concerns a fake Bhutanese-refugee

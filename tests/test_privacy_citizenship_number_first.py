@@ -32,6 +32,8 @@ def _residue(text: str) -> int:
         # The next sentence is about a case; the number is still a certificate's.
         ("मा 123456 नं. को नागरिकता लिएको। मुद्दा दायर भयो", "123456"),
         ("मा 123456 नं. को नागरिकता। मुद्दा दायर भयो", "123456"),
+        # "Concerned", not "about": the office, not a case.
+        ("मा 123456 नं. को नागरिकता सम्बन्धित कार्यालयबाट जारी", "123456"),
         # Punctuation without a space before the number.
         ("थियो।123456 नं. को नागरिकता लिएको", "123456"),
         ("विवरण:-123456 नं. को नागरिकता लिएको", "123456"),
