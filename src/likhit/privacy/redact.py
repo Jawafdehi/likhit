@@ -394,12 +394,12 @@ CITIZENSHIP_ISSUED_IN_NAME_VALUE = re.compile(
 #: word after the label.
 _ONE_BREAK = r"[^\S\n]*\n?[^\S\n]*"
 CITIZENSHIP_NUMBER_FIRST_VALUE = re.compile(
-    rf"(?<![{AD}A-Za-z/.{DANDA}\-–—])"
+    rf"(?<![{AD}A-Za-z])(?<![{AD}A-Za-z][/.,{DANDA}\-–—])"
     rf"(?!(?:19|20|१९|२०)[{AD}]{{2}}(?P<dsep>[\-–—/.{DANDA}])[{AD}]{{1,2}}(?P=dsep)[{AD}]{{1,2}}(?![{AD}]))"
     rf"(?P<val>[{AD}](?:[{AD}]|[\-–—/{DANDA}][^\S\n]?(?=[{AD}])){{2,24}})(?![{AD}])"
     rf"(?P<label>{_ONE_BREAK}(?:नम्[बव]र|नं)\.?{_ONE_BREAK}(?:को{_ONE_BREAK})?"
     rf"(?:नेपाल\S{{0,6}}{_ONE_BREAK})?(?:नागरिकता|ना\.[^\S\n]*प्र\.))"
-    r"(?!\S*\s+(?:सम्बन्ध[िी]|(?:\S+\s+)?मुद्दा))",
+    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:सम्बन्ध[िी]|(?:[^\s{DANDA}|]+{_ONE_BREAK})?मुद्दा))",
 )
 
 #: 🛑 **A refugee identity card number.** The JAW-74 verdict concerns a fake Bhutanese-refugee
