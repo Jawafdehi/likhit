@@ -514,7 +514,9 @@ def scan_text(t: str) -> tuple[Counter, Counter]:
         hp[k] = len(rx.findall(t))
     # Shapes whose detector IS their remover -- see `redact.count_rule_values`.
     for k, patterns in RULE_COUNTED.items():
-        hp[k] += count_rule_values(t, patterns)
+        rx = LABELLED.get(k)
+        ends = [m.end() for m in rx.finditer(t)] if rx else []
+        hp[k] += count_rule_values(t, patterns, ends)
 
     ns = Counter()
     shri_total = shri_personal = 0

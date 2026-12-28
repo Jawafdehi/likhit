@@ -9,7 +9,7 @@ import pytest
 
 from likhit.privacy import RedactionMode, placeholders, redact_text
 from likhit.privacy.redact import count_rule_values, redact_inline_text
-from likhit.privacy.signals import RULE_COUNTED
+from likhit.privacy.signals import RULE_COUNTED, scan_text
 
 
 def _residue(text: str) -> int:
@@ -40,6 +40,20 @@ def _residue(text: str) -> int:
         # The sentence before it ends in a number, which stays.
         ("रकम रु.५०००। १२३४५६ नं. को नागरिकता लिएको", "१२३४५६"),
         ("मिति २०२०। १२३४५६ नं. को नागरिकता लिएको", "१२३४५६"),
+        # Read whole, whatever the spacing around its separator.
+        ("मा १२३४५६/  ७८९० नं. को नागरिकता लिएको", "१२३४५६/  ७८९०"),
+        ("मा १२३४५६ - ७८९० नं. को नागरिकता लिएको", "१२३४५६ - ७८९०"),
+        ("मा १२३४५६/\n७८९० नं. को नागरिकता लिएको", "१२३४५६/\n७८९०"),
+        ("मा १२३४५६\n/७८९० नं. को नागरिकता लिएको", "१२३४५६\n/७८९०"),
+        # A dash that opens a line is a bullet.
+        ("रकम ५०००\n- १२३४५६ नं. को नागरिकता लिएको", "१२३४५६"),
+        # A date joined on by a dash goes too, rather than keeping the number.
+        (
+            "मिति २०११/११/११ - १२-३४-५६-७८९०१ नं. को नागरिकता",
+            "२०११/११/११ - १२-३४-५६-७८९०१",
+        ),
+        ("मा १२३ नं. को नागरिकता लिएको", "१२३"),
+        ("मा १२३४५६ नं. को नागरिकता लिई मुद्दा दायर भयो", "१२३४५६"),
         # About the certificate, but no case is named.
         ("मा १२३४५६ नं. को नागरिकता प्रमाणपत्र सम्बन्धी कागजात", "१२३४५६"),
     ],
@@ -69,6 +83,10 @@ def test_a_number_before_its_label_is_removed(text: str, value: str) -> None:
         "मिति २०११- १- ११ नं. को नागरिकता",
         "मिति २०११-१- ११ नं. को नागरिकता",
         "मिति २०११- १-११ नं. को नागरिकता",
+        "मिति २०११/  १/११ नं. को नागरिकता",
+        "मिति ११/१२/२०११ नं. को नागरिकता",
+        "मिति ११ / १२ / २०११ नं. को नागरिकता",
+        "सालको १२३४ नं. को नागरिकता बदर सम्बन्धी मुद्दा",
         "जम्मा १२३४५६ जनालाई नागरिकता वितरण",
         "वडा नं. १२ नं. को नागरिकता सिफारिस",
         "रु.१,२३,४५६ नं. को नागरिकता",
@@ -78,3 +96,12 @@ def test_a_number_before_its_label_is_removed(text: str, value: str) -> None:
 def test_other_numbers_stay(text: str) -> None:
     assert redact_inline_text(text)[0] == text
     assert _residue(text) == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["नागरिकता नं. १२३४५६ नं. को नागरिकता", "नागरिकता नं. १२-३४-५६-७८९०१ नं. को नागरिकता"],
+)
+def test_a_number_between_two_labels_is_counted_once(text: str) -> None:
+    assert scan_text(text)[0]["citizenship"] == 1
+    assert scan_text(redact_inline_text(text)[0])[0]["citizenship"] == 0
