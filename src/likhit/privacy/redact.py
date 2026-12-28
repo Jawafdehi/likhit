@@ -384,6 +384,22 @@ CITIZENSHIP_ISSUED_IN_NAME_VALUE = re.compile(
     rf"(?=\s*नम्[बव]रको\s[^।\n|]{{0,40}}?को\s*नाममा\s*(?:जारी\s*भएको\s*)?नागरिकता)",
 )
 
+#: 🛑 **A citizenship number printed BEFORE its label**: ``१२३४५६ नं. को नागरिकता प्रमाणपत्र``,
+#: ``१२-३४-५६-७८९०१ नम्बरको नेपाली नागरिकता``. Every rule above reads label first.
+#:
+#: ⚠️ The number marker is REQUIRED: ``१२३४५६ जनालाई नागरिकता`` is a count. A full date is
+#: refused, and so is a case number whose subject is citizenship (``०००-C1-१२३४ नं. को नागरिकता
+#: सम्बन्धि कसूर``): by the letter inside it, and by the word after the label.
+_ONE_BREAK = r"[^\S\n]*\n?[^\S\n]*"
+CITIZENSHIP_NUMBER_FIRST_VALUE = re.compile(
+    rf"(?<![{AD}A-Za-z])(?<![{AD}A-Za-z][/.,{DANDA}\-–—])"
+    rf"(?!(?:19|20|१९|२०)[{AD}]{{2}}(?P<dsep>[\-–—/.{DANDA}])[{AD}]{{1,2}}(?P=dsep)[{AD}]{{1,2}}(?![{AD}]))"
+    rf"(?P<val>[{AD}](?:[{AD}]|[\-–—/{DANDA}][^\S\n]?(?=[{AD}])){{2,24}})(?![{AD}])"
+    rf"(?P<label>{_ONE_BREAK}(?:नम्[बव]र|नं)\.?{_ONE_BREAK}(?:को{_ONE_BREAK})?"
+    rf"(?:नेपाल\S{{0,6}}{_ONE_BREAK})?(?:नागरिकता|ना\.[^\S\n]*प्र\.))"
+    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:सम्बन्ध(?:ि(?!त)|ी)|(?:[^\s{DANDA}|]+{_ONE_BREAK})?मुद्दा))",
+)
+
 #: 🛑 **A refugee identity card number.** The JAW-74 verdict concerns a fake Bhutanese-refugee
 #: resettlement scheme and tabulates its victims, noting against one of them
 #: ``शरणार्थी परिचय पत्र`` with ``द.नं. ###-########`` -- the card's registration number --
@@ -1126,6 +1142,12 @@ INLINE_RULES = (
     (
         "citizenship",
         CITIZENSHIP_ISSUED_IN_NAME_VALUE,
+        CITIZENSHIP,
+        RedactionMode.IDENTIFIERS,
+    ),
+    (
+        "citizenship",
+        CITIZENSHIP_NUMBER_FIRST_VALUE,
         CITIZENSHIP,
         RedactionMode.IDENTIFIERS,
     ),
