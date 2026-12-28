@@ -393,11 +393,18 @@ CITIZENSHIP_ISSUED_IN_NAME_VALUE = re.compile(
 _ONE_BREAK = r"[^\S\n]*\n?[^\S\n]*"
 CITIZENSHIP_NUMBER_FIRST_VALUE = re.compile(
     rf"(?<![{AD}A-Za-z])(?<![{AD}A-Za-z][/.,{DANDA}\-–—])"
-    rf"(?!(?:19|20|१९|२०)[{AD}]{{2}}(?P<dsep>[\-–—/.{DANDA}])[{AD}]{{1,2}}(?P=dsep)[{AD}]{{1,2}}(?![{AD}]))"
-    rf"(?P<val>[{AD}](?:[{AD}]|[\-–—/{DANDA}][^\S\n]?(?=[{AD}])){{2,24}})(?![{AD}])"
+    # Not the tail of a date written with spaces, and not a full date.
+    rf"(?!(?<=(?:19|20|१९|२०)[{AD}]{{2}}[\-–—/.{DANDA}][^\S\n])[{AD}]{{1,2}}[\-–—/.{DANDA}][^\S\n]?[{AD}]{{1,2}}(?![{AD}]))"
+    rf"(?!(?:19|20|१९|२०)[{AD}]{{2}}(?P<dsep>[\-–—/.{DANDA}])[^\S\n]?[{AD}]{{1,2}}"
+    rf"(?P=dsep)[^\S\n]?[{AD}]{{1,2}}(?![{AD}]))"
+    # A danda followed by a space ends a sentence, so only a dash or slash may have one.
+    rf"(?P<val>[{AD}](?:[{AD}]|(?:[\-–—/][^\S\n]?|{DANDA})(?=[{AD}])){{2,24}})(?![{AD}])"
     rf"(?P<label>{_ONE_BREAK}(?:नम्[बव]र|नं)\.?{_ONE_BREAK}(?:को{_ONE_BREAK})?"
     rf"(?:नेपाल\S{{0,6}}{_ONE_BREAK})?(?:नागरिकता|ना\.[^\S\n]*प्र\.))"
-    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:सम्बन्ध(?:ि(?!त)|ी)|(?:[^\s{DANDA}|]+{_ONE_BREAK})?मुद्दा))",
+    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:सम्बन्ध(?:ि(?!त)|ी)|(?:[^\s{DANDA}|]+{_ONE_BREAK})?मुद्दा))"
+    # After the word "certificate", only a named case counts: "about the certificate" may be a letter.
+    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}प्रमाण[^\S\n]*पत्र[^\s{DANDA}|]*{_ONE_BREAK}"
+    rf"(?:(?:सम्बन्ध|बदर)[^\s{DANDA}|]*{_ONE_BREAK})?(?:मुद्दा|कसूर))",
 )
 
 #: 🛑 **A refugee identity card number.** The JAW-74 verdict concerns a fake Bhutanese-refugee
