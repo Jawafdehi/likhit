@@ -403,9 +403,8 @@ CITIZENSHIP_NUMBER_FIRST_VALUE = re.compile(
     rf"(?P<label>{_ONE_BREAK}(?:नम्[बव]र|नं)\.?{_ONE_BREAK}(?:को{_ONE_BREAK})?"
     rf"(?:नेपाल\S{{0,6}}{_ONE_BREAK})?(?:नागरिकता|ना\.[^\S\n]*प्र\.))"
     # The case words are listed: with any word allowed, `नागरिकता लिई मुद्दा दायर` kept its number.
-    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:सम्बन्ध(?:ि(?!त)|ी)"
-    rf"|(?:प्रमाण[^\S\n]*पत्र[^\s{DANDA}|]*{_ONE_BREAK})?"
-    rf"(?:(?:सम्बन्ध|बदर|रद्द|किर्ते)[^\s{DANDA}|]*{_ONE_BREAK}){{0,2}}(?:मुद्दा|कसूर)))",
+    rf"(?![^\s{DANDA}|]*{_ONE_BREAK}(?:प्रमाण[^\S\n]*पत्र[^\s{DANDA}|]*{_ONE_BREAK})?"
+    rf"(?:(?:सम्बन्ध|बदर|रद्द|किर्ते)[^\s{DANDA}|]*{_ONE_BREAK}){{0,2}}(?:मुद्दा|कसूर))",
 )
 
 #: 🛑 **A refugee identity card number.** The JAW-74 verdict concerns a fake Bhutanese-refugee
