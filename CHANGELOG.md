@@ -13,6 +13,11 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **A redacted PDF no longer keeps a hidden second copy of its text.** `redact_pdf` removes
+  `ActualText`, `Alt` and `E` from page contents, form XObjects, property lists and the
+  structure tree, and refuses to write a file that still has any. Deleting glyphs left these
+  entries in place, where a text extractor does not show them but the raw file does. The
+  output loses its alternate descriptions for screen readers.
 - **Importing likhit no longer replaces a host's Sentry client.** `init_sentry()` now
   returns `False` when a Sentry client is already active, so `LIKHIT_SENTRY_DSN` only
   takes effect when likhit runs standalone.

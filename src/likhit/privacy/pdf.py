@@ -770,6 +770,181 @@ def _merge_rects(rects: list[fitz.Rect]) -> list[fitz.Rect]:
 EXPOSED_VALUE_ROUNDS = 3
 
 
+#: The keys that hold a second, invisible copy of text: replacement text, an alternate
+#: description, an abbreviation's expansion.
+_HIDDEN_TEXT_KEYS = (b"ActualText", b"Alt", b"E")
+
+
+def _pdf_name(name: bytes) -> bytes:
+    """A pattern for ``name`` that also matches it spelled with ``#xx`` escapes."""
+
+    return b"".join(b"(?:%c|#(?i:%02x))" % (char, char) for char in name)
+
+
+#: One of those keys with a string value, read bluntly: also inside a shown string or an
+#: inline image. The remover parses; the check (:func:`_verify_hidden_text`) uses this, so
+#: a stream the remover misreads refuses the document.
+_HIDDEN_TEXT = re.compile(
+    rb"/(?:"
+    + b"|".join(map(_pdf_name, _HIDDEN_TEXT_KEYS))
+    + rb")(?:\s|%[^\r\n]*[\r\n])*(?:\(|<(?!<))"
+)
+
+_PDF_TOKEN = re.compile(
+    rb"(?P<space>\s+|%[^\r\n]*)|(?P<open><<)|(?P<close>>>)|(?P<hex><[^>]*>)|(?P<paren>\()"
+    rb"|(?P<name>/[^\s()<>\[\]{}/%]*)|(?P<ref>\d+\s+\d+\s+R\b)"
+    rb"|(?P<word>[^\s()<>\[\]{}/%]+)|(?P<other>.)",
+    re.DOTALL,
+)
+_STRING_PART = re.compile(rb"\\.|[()]", re.DOTALL)
+_INLINE_IMAGE_END = re.compile(rb"\sEI(?=\s|\Z)")
+
+
+def _drop_hidden_text(
+    source: bytes, is_string: Callable[[int], bool] = lambda xref: False
+) -> tuple[bytes, int]:
+    """Remove every hidden-text entry from PDF syntax; returns the rest and the count.
+
+    Only a dictionary key with a string value counts, so a shown string that contains
+    ``/Alt`` and a font whose glyph is named ``/E`` are left alone. ``is_string`` says
+    whether an indirect reference leads to a string.
+    """
+
+    kept: list[bytes] = []
+    copied = position = depth = removed = 0
+    key_start: int | None = None
+    while position < len(source):
+        match = _PDF_TOKEN.match(source, position)
+        assert match is not None  # `other` takes any byte
+        kind, start, position = match.lastgroup, position, match.end()
+        if kind == "space":
+            continue
+        if kind == "paren":
+            level = 1
+            while level:
+                part = _STRING_PART.search(source, position)
+                if part is None:
+                    position = len(source)
+                    break
+                position = part.end()
+                level += {b"(": 1, b")": -1}.get(part[0], 0)
+        elif kind == "word" and match[0] == b"ID" and not depth:
+            end = _INLINE_IMAGE_END.search(source, position)
+            position = end.end() if end else len(source)
+        if key_start is not None:
+            if kind in ("paren", "hex") or (
+                kind == "ref" and is_string(int(match[0].split()[0]))
+            ):
+                kept.append(source[copied:key_start])
+                copied = position
+                removed += 1
+            key_start = None
+            if kind == "name":
+                continue  # the value of a key, never a key itself
+        if kind == "open":
+            depth += 1
+        elif kind == "close":
+            depth = max(0, depth - 1)
+        elif kind == "name" and depth:
+            name = re.sub(
+                rb"#([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]), match[0]
+            )
+            if name[1:] in _HIDDEN_TEXT_KEYS:
+                key_start = start
+    kept.append(source[copied:])
+    return b"".join(kept), removed
+
+
+def _strip_stream(doc: fitz.Document, xref: int) -> int:
+    source = doc.xref_stream(xref) or b""
+    if not _HIDDEN_TEXT.search(source):
+        return 0
+    cleaned, removed = _drop_hidden_text(source)
+    if removed:
+        doc.update_stream(xref, cleaned)
+    return removed
+
+
+def _strip_page_hidden_text(page: fitz.Page) -> int:
+    """Remove hidden text from a page's contents and the form XObjects it uses.
+
+    ``apply_redactions`` deletes glyphs and can leave their ``ActualText``, which MuPDF then
+    reads as if it were still on the page.
+    """
+
+    doc = page.parent
+    removed = 0
+    # Joined, because an entry may be split over two streams; a new stream, because the old
+    # one can be shared with another page.
+    source = page.read_contents()
+    if _HIDDEN_TEXT.search(source):
+        cleaned, removed = _drop_hidden_text(source)
+        if removed:
+            xref = doc.get_new_xref()
+            doc.update_object(xref, "<<>>")
+            doc.update_stream(xref, cleaned)
+            page.set_contents(xref)
+    return removed + sum(
+        _strip_stream(doc, xref) for xref in {row[0] for row in page.get_xobjects()}
+    )
+
+
+def _strip_hidden_text(doc: fitz.Document) -> int:
+    """Remove hidden text everywhere: pages, forms, property lists, the structure tree.
+
+    ponytail: a Type 3 glyph procedure with hidden text is not cleaned, only refused by
+    :func:`_verify_hidden_text`; clean those streams too if such a file ever turns up.
+    """
+
+    def is_string(xref: int) -> bool:
+        value = doc.xref_object(xref, compressed=True).lstrip()
+        return value.startswith("(") or (
+            value.startswith("<") and not value.startswith("<<")
+        )
+
+    removed = sum(_strip_page_hidden_text(page) for page in doc)
+    encrypt = doc.xref_get_key(-1, "Encrypt")[1].split()[0]
+    for xref in range(1, doc.xref_length()):
+        if str(xref) == encrypt:
+            continue  # its /E is key material, and the save drops it
+        source = doc.xref_object(xref, compressed=True, ascii=True).encode()
+        cleaned, count = _drop_hidden_text(source, is_string)
+        if count:
+            doc.update_object(xref, cleaned.decode())
+            removed += count
+        if doc.xref_is_stream(xref) and (
+            doc.xref_get_key(xref, "Subtype")[1] == "/Form"
+            or doc.xref_get_key(xref, "PatternType")[0] != "null"
+        ):
+            removed += _strip_stream(doc, xref)
+    return removed
+
+
+def _verify_hidden_text(doc: fitz.Document) -> None:
+    """Refuse a written file in which any object or stream still holds hidden text."""
+
+    objects = {
+        xref: doc.xref_object(xref, compressed=True, ascii=True).encode()
+        for xref in range(1, doc.xref_length())
+    }
+    # Compressed binary, where the pattern could only match by accident.
+    fonts = {
+        int(number)
+        for source in objects.values()
+        for number in re.findall(rb"/FontFile[23]?\s*(\d+)", source)
+    }
+    for xref, source in objects.items():
+        found = _drop_hidden_text(source, lambda _xref: False)[1]
+        if not found and doc.xref_is_stream(xref) and xref not in fonts:
+            if doc.xref_get_key(xref, "Subtype")[1] != "/Image":
+                found = bool(_HIDDEN_TEXT.search(doc.xref_stream(xref) or b""))
+        if found:
+            raise ValueError(
+                f"verification failed: object {xref} still carries hidden text "
+                "(ActualText, Alt or E) after redaction"
+            )
+
+
 def _redact_page(
     page: fitz.Page,
     mode: RedactionMode,
@@ -798,6 +973,9 @@ def _redact_page(
         text, rects = page_glyph_map(page)
         targets = _targets(text, mode, report.counters)
         if not targets and not pending:
+            # Hidden text can shadow the glyphs; without it the page may read differently.
+            if _strip_page_hidden_text(page):
+                continue
             break
         surface = "page" if round_number == 0 else "page_exposed"
         to_redact: list[fitz.Rect] = []
@@ -850,6 +1028,7 @@ def _redact_page(
         for rect in to_redact:
             page.add_redact_annot(rect, fill=REDACTION_FILL)
         page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
+        _strip_page_hidden_text(page)
         report.rects_applied += len(to_redact)
         removed += len(targets)
     return removed
@@ -1045,6 +1224,7 @@ def _verify(
                     f"page {page.number + 1} after redaction"
                 )
         _verify_outside_content(doc, mode)
+        _verify_hidden_text(doc)
 
 
 def _unrotated_rect(page: fitz.Page) -> fitz.Rect:
@@ -2269,6 +2449,7 @@ def redact_pdf(
             )
 
         _scrub_document_metadata(doc)
+        _strip_hidden_text(doc)
         if raster_pages:
             _reencode_images(doc)
         # Full save, never incremental -- see this module's rule 1.
