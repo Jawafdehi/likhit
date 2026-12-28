@@ -13,6 +13,9 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **A citizenship number printed before its label is removed** (JAW-462):
+  `###### नं. को नागरिकता प्रमाणपत्र`, `##-##-##-##### नम्बरको नेपाली नागरिकता`. Every
+  earlier rule read the label first. The scanner counts the same values.
 - **Importing likhit no longer replaces a host's Sentry client.** `init_sentry()` now
   returns `False` when a Sentry client is already active, so `LIKHIT_SENTRY_DSN` only
   takes effect when likhit runs standalone.
