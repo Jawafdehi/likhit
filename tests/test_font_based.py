@@ -887,6 +887,33 @@ def test_generic_type0_fill_preserves_authored_entries_and_rejects_nul() -> None
     }
 
 
+def test_generic_type0_fill_marks_a_matra_repha_ligature_for_the_reorder() -> None:
+    authored = {1: "ग", 2: "न"}
+    reconstructed = authored | {3: "ेर्", 4: "ीर्", 5: "े"}
+
+    filled = kalimati_module._agreed_missing_cmap_entries(authored, reconstructed)
+
+    assert filled == {
+        3: "े" + kalimati_module._PUA_REPH,
+        4: "ी" + kalimati_module._PUA_REPH,
+        5: "े",
+    }
+    assert kalimati_module.reorder_devanagari("गन" + filled[3]) == "गर्ने"
+
+
+@pytest.mark.parametrize("fa", ["\u092b\u093c", "\u095e"])
+@pytest.mark.parametrize("matra", ["", "\u0947"])
+def test_repha_marker_moves_before_a_base_with_a_nukta(fa: str, matra: str) -> None:
+    reph, repha = kalimati_module._PUA_REPH, "\u0930\u094d"
+    reorder = kalimati_module.reorder_devanagari
+
+    assert reorder(f"\u0915{fa}{matra}{reph}") == f"\u0915{repha}{fa}{matra}"
+    for cluster in (f"{fa}\u094d\u0924", f"\u0924\u094d{fa}"):
+        assert reorder(f"\u0915{cluster}{matra}{reph}") == (
+            f"\u0915{repha}{cluster}{matra}"
+        )
+
+
 def test_generic_type0_overlap_disagreement_blocks_every_fill() -> None:
     authored = {1: "क"}
     reconstructed = {1: "ग", 2: "ख"}
