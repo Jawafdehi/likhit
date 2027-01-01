@@ -2166,6 +2166,18 @@ def resolve_kokila_displacement(text: str) -> str:
     )
 
 
+def _consonant_start(chars: list[str], end: int) -> int:
+    """Where the consonant ending at ``end`` starts, its nukta included; else ``-1``."""
+
+    if end > 0 and chars[end] == _NUKTA:
+        end -= 1
+    if end >= 0 and (
+        _is_devanagari_consonant(chars[end]) or "\u0958" <= chars[end] <= "\u095f"
+    ):
+        return end
+    return -1
+
+
 def reorder_devanagari(
     text: str,
     *,
@@ -2207,17 +2219,16 @@ def reorder_devanagari(
                 or chars[cursor] in "\u0901\u0902\u0903\u094d"
             ):
                 cursor -= 1
-            while (
-                cursor >= 2
-                and _is_devanagari_consonant(chars[cursor])
-                and chars[cursor - 1] == _VIRAMA
-                and _is_devanagari_consonant(chars[cursor - 2])
-            ):
-                cursor -= 2
-            if cursor >= 0 and _is_devanagari_consonant(chars[cursor]):
+            start = _consonant_start(chars, cursor)
+            while start >= 2 and chars[start - 1] == _VIRAMA:
+                previous = _consonant_start(chars, start - 2)
+                if previous < 0:
+                    break
+                start = previous
+            if start >= 0:
                 chars.pop(index)
-                chars.insert(cursor, _VIRAMA)
-                chars.insert(cursor, _RA)
+                chars.insert(start, _VIRAMA)
+                chars.insert(start, _RA)
                 index += 2
             else:
                 chars[index] = _RA
