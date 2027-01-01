@@ -1456,6 +1456,8 @@ def _agreed_missing_cmap_entries(
             value = _PUA_REPH
         elif value == _IKAR:
             value = _PUA_IKAR
+        else:
+            value = _matra_repha_marked(value) or value
         missing[code] = value
     return missing
 

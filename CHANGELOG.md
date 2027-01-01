@@ -13,6 +13,9 @@ This file starts at 0.1.8. For earlier releases, see the
 
 ### Fixed
 
+- **A vowel sign drawn together with a repha is put in order in fonts with a generic name
+  too**: `गर्ने`, not `गनेर्`. The repair already existed for named fonts; filling in
+  entries missing from a generic font's ToUnicode map skipped it.
 - **A citizenship number printed before its label is removed**:
   `१२३४५६ नं. को नागरिकता प्रमाणपत्र`, `१२-३४-५६-७८९०१ नम्बरको नेपाली नागरिकता`. Every
   earlier rule read the label first. The scanner counts the same values.

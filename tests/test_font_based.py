@@ -887,6 +887,20 @@ def test_generic_type0_fill_preserves_authored_entries_and_rejects_nul() -> None
     }
 
 
+def test_generic_type0_fill_marks_a_matra_repha_ligature_for_the_reorder() -> None:
+    authored = {1: "ग", 2: "न"}
+    reconstructed = authored | {3: "ेर्", 4: "ीर्", 5: "े"}
+
+    filled = kalimati_module._agreed_missing_cmap_entries(authored, reconstructed)
+
+    assert filled == {
+        3: "े" + kalimati_module._PUA_REPH,
+        4: "ी" + kalimati_module._PUA_REPH,
+        5: "े",
+    }
+    assert kalimati_module.reorder_devanagari("गन" + filled[3]) == "गर्ने"
+
+
 def test_generic_type0_overlap_disagreement_blocks_every_fill() -> None:
     authored = {1: "क"}
     reconstructed = {1: "ग", 2: "ख"}
